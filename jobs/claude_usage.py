@@ -1,32 +1,54 @@
-"""Claude plan usage, read from the cache Claude Code keeps on disk.
+"""Claude plan usage: asked of the endpoint Claude Code asks, and read from its cache.
 
-Claude Code fetches the account's usage limits itself -- the five-hour session window, the
-weekly windows, extra-usage credits -- and stores the last response in its global config
-file, ``~/.claude.json``, under ``cachedUsageUtilization``. This reads that cache rather
-than calling the endpoint Claude Code calls: the endpoint is undocumented, and reaching it
-would mean a second process holding the account's OAuth token. The cost is freshness. The
-cache is only as new as Claude Code's last fetch, so every measurement says how old it is,
-and ``stale`` marks one a client should not present as current.
+Claude Code fetches the account's usage limits -- the five-hour session window, the weekly
+windows, extra-usage credits -- from ``GET /api/oauth/usage`` and stores the last response in
+its global config, ``~/.claude.json``, under ``cachedUsageUtilization``. It only does so when
+its usage view is opened, so the cache alone can be hours old.
+
+This job therefore asks the endpoint itself, at most every ``FETCH_EVERY``, with the access
+token Claude Code keeps in ``~/.claude/.credentials.json``, and publishes whichever of that
+answer and Claude Code's cache is newer. The endpoint is undocumented, so any answer it does
+not like is treated as an outage of the live source, not of the widget: the cache stands in.
+
+The token is only ever read. Refreshing it would rotate the refresh token Claude Code holds
+and sign it out, so an expired token simply waits for Claude Code to refresh it, and a
+rejected one is not sent again until the credentials file holds a different one. Nothing is
+written to Claude Code's files.
 
 Only usage figures are published. The cache sits beside the account's name, e-mail and
-organisation, and none of that leaves this module.
+organisation, and none of that -- nor the token -- leaves this module.
 """
 
 import datetime
+import hashlib
 import json
 import logging
 import os
+import threading
+import time
 from typing import Any
 
 import redis
+import requests
 
 from jobs import publish
 
 logger = logging.getLogger(__name__)
 
-#: Older than this, a reading is published but flagged ``stale``. Claude Code refreshes the
-#: cache while it runs, so a gap this long means no session has been open to refresh it.
+#: Older than this, a reading is published but flagged ``stale``: the live source has been
+#: failing for a while, and Claude Code has not fetched since either.
 STALE_AFTER = datetime.timedelta(minutes=15)
+
+USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
+#: The header Claude Code sends to have an OAuth token accepted by the API.
+OAUTH_BETA = "oauth-2025-04-20"
+#: How often the endpoint is asked. The job itself runs more often so countdowns stay current.
+FETCH_EVERY = datetime.timedelta(minutes=5)
+#: How long to leave the endpoint alone after it rate-limits or fails without saying how long.
+BACK_OFF = datetime.timedelta(minutes=15)
+#: A token this close to expiry is left for Claude Code to refresh rather than sent.
+EXPIRY_MARGIN = datetime.timedelta(minutes=1)
+REQUEST_TIMEOUT = 10
 
 #: The windows the payload carries alongside ``limits``, as Claude Code names them.
 WINDOWS = ("five_hour", "seven_day")
@@ -38,6 +60,127 @@ def config_path() -> str:
     if directory:
         return os.path.join(os.path.expanduser(directory), ".claude.json")
     return os.path.expanduser("~/.claude.json")
+
+
+def credentials_path() -> str:
+    """Where Claude Code keeps its OAuth credentials, honouring ``CLAUDE_CONFIG_DIR``."""
+    directory = os.environ.get("CLAUDE_CONFIG_DIR")
+    base = os.path.expanduser(directory) if directory else os.path.expanduser("~/.claude")
+    return os.path.join(base, ".credentials.json")
+
+
+def read_token(path: str | None = None, now_ms: float | None = None) -> str | None:
+    """The stored access token, or ``None`` when there is none or it is (about to be) expired.
+
+    An expired token is not refreshed here: see the module docstring.
+    """
+    try:
+        with open(path or credentials_path(), encoding="utf-8") as handle:
+            oauth = json.load(handle).get("claudeAiOauth")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(oauth, dict):
+        return None
+    token, expires_ms = oauth.get("accessToken"), oauth.get("expiresAt")
+    if not isinstance(token, str) or not token:
+        return None
+    now_ms = time.time() * 1000 if now_ms is None else now_ms
+    margin_ms = EXPIRY_MARGIN.total_seconds() * 1000
+    if isinstance(expires_ms, (int, float)) and expires_ms - margin_ms <= now_ms:
+        return None
+    return token
+
+
+def _fingerprint(token: str) -> str:
+    """Enough to recognise a token again without keeping it."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _retry_after(response: requests.Response) -> datetime.timedelta:
+    try:
+        return datetime.timedelta(seconds=max(0, int(response.headers.get("Retry-After", ""))))
+    except ValueError:
+        return BACK_OFF
+
+
+class LiveUsage:
+    """Asks the usage endpoint, no more often than it should be asked.
+
+    ``latest`` is the newest answer in the shape of Claude Code's cache entry, so it goes
+    through ``build_measurement`` the same way.
+    """
+
+    def __init__(self, get: Any = requests.get, clock: Any = time.monotonic) -> None:
+        self.get = get
+        self.clock = clock
+        self.latest: dict[str, Any] | None = None
+        self.next_attempt = 0.0
+        self.rejected: str | None = None
+        self.lock = threading.Lock()
+
+    def _wait(self, delay: datetime.timedelta) -> None:
+        self.next_attempt = self.clock() + delay.total_seconds()
+
+    def refresh(self, token: str | None, account: str | None) -> None:
+        """Ask the endpoint if it is due and ``token`` is usable; failures only log."""
+        with self.lock:
+            if token is None or self.clock() < self.next_attempt:
+                return
+            if self.rejected == _fingerprint(token):
+                return
+            try:
+                response = self.get(
+                    USAGE_URL,
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "anthropic-beta": OAUTH_BETA,
+                        "User-Agent": "yths.backend-service",
+                    },
+                    timeout=REQUEST_TIMEOUT,
+                )
+            except requests.RequestException as error:
+                logger.info("claude_usage: the usage endpoint is unreachable: %s", type(error).__name__)
+                self._wait(BACK_OFF)
+                return
+            if response.status_code in (401, 403):
+                # Not retried with the same token: Claude Code will put a fresh one in place.
+                logger.warning("claude_usage: the usage endpoint refused the token (%s)", response.status_code)
+                self.rejected = _fingerprint(token)
+                return
+            if response.status_code == 429:
+                delay = _retry_after(response)
+                logger.info("claude_usage: rate-limited, asking again in %s", delay)
+                self._wait(delay)
+                return
+            try:
+                utilization = response.json() if response.ok else None
+            except ValueError:
+                utilization = None
+            if not isinstance(utilization, dict):
+                logger.warning("claude_usage: the usage endpoint answered %s without usage", response.status_code)
+                self._wait(BACK_OFF)
+                return
+            self.latest = {
+                "fetchedAtMs": int(time.time() * 1000),
+                "accountUuid": account,
+                "utilization": utilization,
+            }
+            self.rejected = None
+            self._wait(FETCH_EVERY)
+
+
+def newest_cache(config: Any, live: dict[str, Any] | None) -> Any:
+    """``config`` with ``cachedUsageUtilization`` replaced by ``live`` when that is newer.
+
+    A live answer stands in even where Claude Code has never cached one.
+    """
+    if live is None:
+        return config
+    cached = config.get("cachedUsageUtilization") if isinstance(config, dict) else None
+    cached_ms = cached.get("fetchedAtMs") if isinstance(cached, dict) else None
+    if isinstance(cached_ms, (int, float)) and cached_ms > live["fetchedAtMs"]:
+        return config
+    return {**(config if isinstance(config, dict) else {}), "cachedUsageUtilization": live}
 
 
 def read_config(path: str | None = None) -> Any:
@@ -124,6 +267,9 @@ def build_measurement(config: Any, now: datetime.datetime | None = None) -> dict
     return measurement
 
 
+_live = LiveUsage()
+
+
 def run(r: redis.Redis) -> None:
     # Claude Code rewrites ~/.claude.json while it runs, so an unparseable file is usually a
     # torn read rather than an outage: skip the tick and let the previous entry stand.
@@ -132,4 +278,6 @@ def run(r: redis.Redis) -> None:
     except (OSError, ValueError) as error:
         logger.warning("claude_usage: could not read the Claude Code config, skipping: %s", error)
         return
-    publish(r, "claude_usage", build_measurement(config))
+    account = (config.get("oauthAccount") or {}).get("accountUuid") if isinstance(config, dict) else None
+    _live.refresh(read_token(), account)
+    publish(r, "claude_usage", build_measurement(newest_cache(config, _live.latest)))

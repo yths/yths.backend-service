@@ -14,7 +14,7 @@ This table is the contract clients code against. A stream that cannot be measure
 | `broadcast`    | 1 s                     | `streaming: bool`, `obs: bool` (OBS is running and its WebSocket answered)                                         |
 | `vpn`          | 10 s                    | `connected: bool`, `country: str`, `city: str`                                                                     |
 | `updates`      | hourly (+ pacman hook)  | `outstanding_updates: int`                                                                                         |
-| `claude_usage` | 30 s                    | `available: bool`; when false only `reason: str` (`no_config`, `no_cache`, `bad_response`, `other_account`). When true: `limits: [{ kind, percent, severity, resets_at, resets_in, … }]`, `five_hour` and `seven_day` windows (`utilization`, `resets_at`, `resets_in`), `extra_usage`, `fetched_at: str`, `age: int` (seconds), `stale: bool` |
+| `claude_usage` | 30 s (endpoint every 5 min) | `available: bool`; when false only `reason: str` (`no_config`, `no_cache`, `bad_response`, `other_account`). When true: `limits: [{ kind, percent, severity, resets_at, resets_in, … }]`, `five_hour` and `seven_day` windows (`utilization`, `resets_at`, `resets_in`), `extra_usage`, `fetched_at: str`, `age: int` (seconds), `stale: bool` |
 | `location`     | hourly at xx:30         | `latitude: float`, `longitude: float`, `ip_address: str`, `timezone: str`, `sunrise: str`, `sunset: str`, `vpn: bool` (a VPN tunnel was up during the lookup, so the position is the exit server's) |
 
 ### Battery detail without root
@@ -23,7 +23,11 @@ This table is the contract clients code against. A stream that cannot be measure
 
 ### Where `claude_usage` comes from
 
-Claude Code fetches the account's plan limits itself and caches the last response in its global config, `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`), under `cachedUsageUtilization`. `jobs/claude_usage.py` reads that cache instead of calling the endpoint Claude Code calls. That endpoint is undocumented, and calling it would mean a second process holding the account's OAuth token. The cost is that a reading is only as fresh as Claude Code's last fetch: `stale` is set when that fetch is more than 15 minutes old, or when a window has reset since. Only usage figures are published; the account details stored beside the cache are not.
+Claude Code fetches the account's plan limits from `GET https://api.anthropic.com/api/oauth/usage` and caches the last response in its global config, `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`), under `cachedUsageUtilization`. It only fetches when its usage view is opened, so that cache alone is often hours old. `jobs/claude_usage.py` therefore asks the endpoint itself, at most every five minutes, with the access token Claude Code stores in `~/.claude/.credentials.json` and the `anthropic-beta: oauth-2025-04-20` header Claude Code sends. It publishes whichever of its answer and Claude Code's cache is newer, through the same code, so the payload is the same either way.
+
+The endpoint is undocumented, so the live source is allowed to fail. A refused token (401/403) is not sent again until the credentials file holds a different one; a 429 waits for `Retry-After`; anything else waits 15 minutes. Meanwhile the cache stands in, and `stale` is set once the newest reading is more than 15 minutes old or a window has reset since.
+
+The token is only read, never refreshed. OAuth refresh rotates the refresh token, so refreshing here would sign Claude Code out. A token within a minute of expiry is left for Claude Code to refresh while it runs; with no Claude Code session open, readings fall back to the cache and turn stale. Nothing is written to Claude Code's files, and only usage figures are published: neither the token nor the account details stored beside the cache leave the module.
 
 ### Why `broadcast` and not `stream`
 
