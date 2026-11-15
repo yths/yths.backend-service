@@ -7,17 +7,24 @@ can read, so that is read here instead. ``tlp-stat -s`` needs no root and is the
 command this uses: it names the active profile, which nothing under ``/sys`` does.
 """
 
+import logging
 import os
 import re
 import shutil
 import subprocess
+from typing import Any
+
+import redis
 
 import subprocess_safe
+from jobs import publish
+
+logger = logging.getLogger(__name__)
 
 POWER_SUPPLY_ROOT = "/sys/class/power_supply"
 
 
-def _read(directory, name):
+def _read(directory: str, name: str) -> str | None:
     try:
         with open(os.path.join(directory, name)) as handle:
             return handle.read().strip()
@@ -25,7 +32,7 @@ def _read(directory, name):
         return None
 
 
-def _number(directory, name):
+def _number(directory: str, name: str) -> int | None:
     value = _read(directory, name)
     try:
         return int(value)
@@ -33,7 +40,7 @@ def _number(directory, name):
         return None
 
 
-def _energy(directory, kind):
+def _energy(directory: str, kind: str) -> float | None:
     """``energy_<kind>`` in Wh. Batteries that report charge (µAh) instead are converted
     at the present voltage, which is what upower does too."""
     energy = _number(directory, f"energy_{kind}")
@@ -46,7 +53,7 @@ def _energy(directory, kind):
     return None
 
 
-def _power(directory):
+def _power(directory: str) -> float | None:
     """Present draw in W, unsigned: some drivers report discharge as negative."""
     power = _number(directory, "power_now")
     if power is not None:
@@ -58,7 +65,7 @@ def _power(directory):
     return None
 
 
-def read_battery(directory):
+def read_battery(directory: str) -> dict[str, Any]:
     """One battery's state. ``capacity`` and ``status`` keep the strings the stream has
     always carried; everything else is a number, or ``None`` where the driver has no file."""
     status = _read(directory, "status")
@@ -100,7 +107,7 @@ def read_battery(directory):
     }
 
 
-def read_batteries(root=POWER_SUPPLY_ROOT):
+def read_batteries(root: str = POWER_SUPPLY_ROOT) -> tuple[bool, dict[str, dict[str, Any]]]:
     """``{name: state}`` for every ``BAT*`` under ``root``, and whether the machine is on
     the grid -- that is, no battery is discharging."""
     batteries = {}
@@ -114,7 +121,7 @@ def read_batteries(root=POWER_SUPPLY_ROOT):
 _TLP_LINE = re.compile(r"^(?P<key>tlp|TLP profile|Power source)\s*=\s*(?P<value>.+?)\s*$")
 
 
-def parse_tlp_status(text):
+def parse_tlp_status(text: str) -> dict[str, Any] | None:
     """``{"enabled", "profile", "power_source"}`` from ``tlp-stat -s``; absent keys are
     ``None``. ``tlp = enabled, last run: ...`` is reduced to its first word."""
     found = {}
@@ -132,7 +139,7 @@ def parse_tlp_status(text):
     }
 
 
-def read_tlp_status():
+def read_tlp_status() -> dict[str, Any] | None:
     """TLP's state, or ``None`` when TLP is not installed or ``tlp-stat`` fails."""
     if shutil.which("tlp-stat") is None:
         return None
@@ -141,3 +148,23 @@ def read_tlp_status():
     except subprocess.SubprocessError:
         return None
     return parse_tlp_status(result.stdout)
+
+
+#: The last ``tlp-stat -s`` reading, refreshed by ``refresh_tlp`` once a minute. Kept apart
+#: from the 1 Hz ``run`` because spawning tlp-stat every second would cost far more than the
+#: profile it reports ever changes.
+_cache: dict[str, dict[str, Any] | None] = {"tlp": None}
+
+
+def refresh_tlp() -> None:
+    _cache["tlp"] = read_tlp_status()
+
+
+def run(r: redis.Redis) -> None:
+    try:
+        grid, batteries = read_batteries()
+    except OSError as error:
+        # No /sys/class/power_supply at all, e.g. in a container: report a desktop on mains.
+        logger.warning("power_supply: %s", error)
+        grid, batteries = True, {}
+    publish(r, "power_supply", {"grid": grid, "batteries": batteries, "tlp": _cache["tlp"]})

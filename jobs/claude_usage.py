@@ -14,7 +14,15 @@ organisation, and none of that leaves this module.
 
 import datetime
 import json
+import logging
 import os
+from typing import Any
+
+import redis
+
+from jobs import publish
+
+logger = logging.getLogger(__name__)
 
 #: Older than this, a reading is published but flagged ``stale``. Claude Code refreshes the
 #: cache while it runs, so a gap this long means no session has been open to refresh it.
@@ -24,7 +32,7 @@ STALE_AFTER = datetime.timedelta(minutes=15)
 WINDOWS = ("five_hour", "seven_day")
 
 
-def config_path():
+def config_path() -> str:
     """Where Claude Code keeps its global config, honouring ``CLAUDE_CONFIG_DIR``."""
     directory = os.environ.get("CLAUDE_CONFIG_DIR")
     if directory:
@@ -32,7 +40,7 @@ def config_path():
     return os.path.expanduser("~/.claude.json")
 
 
-def read_config(path=None):
+def read_config(path: str | None = None) -> Any:
     """The parsed config file, or ``None`` when it is absent.
 
     Raises ``ValueError`` when the file is not valid JSON -- including while Claude Code is
@@ -46,17 +54,17 @@ def read_config(path=None):
         return None
 
 
-def _parse_time(value):
+def _parse_time(value: object) -> datetime.datetime | None:
     if not isinstance(value, str):
         return None
     try:
         moment = datetime.datetime.fromisoformat(value)
     except ValueError:
         return None
-    return moment if moment.tzinfo else moment.replace(tzinfo=datetime.timezone.utc)
+    return moment if moment.tzinfo else moment.replace(tzinfo=datetime.UTC)
 
 
-def _with_countdown(entry, now):
+def _with_countdown(entry: dict[str, Any], now: datetime.datetime) -> dict[str, Any]:
     """``entry`` plus ``resets_in``, seconds until ``resets_at`` (negative once passed)."""
     entry = dict(entry)
     moment = _parse_time(entry.get("resets_at"))
@@ -64,13 +72,13 @@ def _with_countdown(entry, now):
     return entry
 
 
-def _unavailable(reason):
+def _unavailable(reason: str) -> dict[str, Any]:
     return {"available": False, "reason": reason}
 
 
-def build_measurement(config, now=None):
+def build_measurement(config: Any, now: datetime.datetime | None = None) -> dict[str, Any]:
     """The ``claude_usage`` payload for ``config``, Claude Code's parsed config file."""
-    now = now or datetime.datetime.now(datetime.timezone.utc)
+    now = now or datetime.datetime.now(datetime.UTC)
     if not isinstance(config, dict):
         return _unavailable("no_config")
     cache = config.get("cachedUsageUtilization")
@@ -87,7 +95,7 @@ def build_measurement(config, now=None):
     if account and cache.get("accountUuid") and cache["accountUuid"] != account:
         return _unavailable("other_account")
 
-    fetched_at = datetime.datetime.fromtimestamp(fetched_ms / 1000, datetime.timezone.utc)
+    fetched_at = datetime.datetime.fromtimestamp(fetched_ms / 1000, datetime.UTC)
     age = now - fetched_at
 
     limits = [
@@ -114,3 +122,14 @@ def build_measurement(config, now=None):
     )
     measurement["stale"] = age > STALE_AFTER or reset_passed
     return measurement
+
+
+def run(r: redis.Redis) -> None:
+    # Claude Code rewrites ~/.claude.json while it runs, so an unparseable file is usually a
+    # torn read rather than an outage: skip the tick and let the previous entry stand.
+    try:
+        config = read_config()
+    except (OSError, ValueError) as error:
+        logger.warning("claude_usage: could not read the Claude Code config, skipping: %s", error)
+        return
+    publish(r, "claude_usage", build_measurement(config))

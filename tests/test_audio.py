@@ -1,35 +1,37 @@
 import json
 import subprocess
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
 
-import monitor
+import jobs
+from jobs import audio as audio_job
 
 
 @pytest.fixture
-def audio(monkeypatch):
+def audio(monkeypatch: pytest.MonkeyPatch) -> tuple[Mock, Mock]:
     run = Mock()
-    monkeypatch.setattr(monitor.subprocess_safe, "run", run)
-    monkeypatch.setattr(monitor, "_detect_active_sink", lambda: "Speakers")
+    monkeypatch.setattr(audio_job.subprocess_safe, "run", run)
+    monkeypatch.setattr(audio_job, "_detect_active_sink", lambda: "Speakers")
     return Mock(), run
 
 
-def result(output, returncode=0, stderr=""):
+def result(output: str, returncode: int = 0, stderr: str = "") -> subprocess.CompletedProcess[str]:
     return subprocess.CompletedProcess(["pactl"], returncode, output, stderr)
 
 
-def measurement(redis):
+def measurement(redis: Mock) -> dict[str, Any]:
     redis.xadd.assert_called_once()
     args, kwargs = redis.xadd.call_args
     assert args[0] == "audio"
-    assert kwargs == {"maxlen": monitor.STREAM_MAXLEN, "approximate": True}
+    assert kwargs == {"maxlen": jobs.STREAM_MAXLEN, "approximate": True}
     return json.loads(args[1]["measurement"])
 
 
 @pytest.mark.parametrize("volume", [0, 42, 100, 150])
 @pytest.mark.parametrize("muted", [False, True])
-def test_audio_reads_first_channel_volume(audio, volume, muted):
+def test_audio_reads_first_channel_volume(audio: tuple[Mock, Mock], volume: int, muted: bool) -> None:
     redis, run = audio
     run.side_effect = [
         result(f"Mute: {'yes' if muted else 'no'}\n"),
@@ -39,7 +41,7 @@ def test_audio_reads_first_channel_volume(audio, volume, muted):
         ),
     ]
 
-    monitor.job_audio(redis)
+    audio_job.run(redis)
 
     assert measurement(redis) == {
         "muted": muted, "volume": volume, "active_sink": "Speakers",
@@ -50,28 +52,32 @@ def test_audio_reads_first_channel_volume(audio, volume, muted):
 
 
 @pytest.mark.parametrize("output", ["", "garbage", "Volume: 65536 / nope% / 0 dB"])
-def test_audio_invalid_volume_publishes_fallback(audio, caplog, output):
+def test_audio_invalid_volume_publishes_fallback(
+    audio: tuple[Mock, Mock], caplog: pytest.LogCaptureFixture, output: str,
+) -> None:
     redis, run = audio
     run.side_effect = [result("Mute: yes\n"), result(output)]
 
-    monitor.job_audio(redis)
+    audio_job.run(redis)
 
     assert measurement(redis) == {
         "muted": True, "volume": 0, "active_sink": "Speakers",
     }
-    assert "job_audio failed" in caplog.text
+    assert "audio: " in caplog.text
     assert all(record.exc_info is None for record in caplog.records)
 
 
 @pytest.mark.parametrize("command", ["mute", "volume"])
-def test_audio_command_failure_reports_stderr(audio, caplog, command):
+def test_audio_command_failure_reports_stderr(
+    audio: tuple[Mock, Mock], caplog: pytest.LogCaptureFixture, command: str,
+) -> None:
     redis, run = audio
     failure = result("", returncode=1, stderr="Failure: No such entity\n")
     run.side_effect = (
         [failure] if command == "mute" else [result("Mute: yes\n"), failure]
     )
 
-    monitor.job_audio(redis)
+    audio_job.run(redis)
 
     assert measurement(redis) == {
         "muted": command == "volume", "volume": 0, "active_sink": "Speakers",
@@ -80,13 +86,13 @@ def test_audio_command_failure_reports_stderr(audio, caplog, command):
     assert all(record.exc_info is None for record in caplog.records)
 
 
-def test_audio_timeout_publishes_fallback(audio, caplog):
+def test_audio_timeout_publishes_fallback(audio: tuple[Mock, Mock], caplog: pytest.LogCaptureFixture) -> None:
     redis, run = audio
     run.side_effect = subprocess.TimeoutExpired(["pactl"], 5)
 
-    monitor.job_audio(redis)
+    audio_job.run(redis)
 
     assert measurement(redis) == {
         "muted": False, "volume": 0, "active_sink": "Speakers",
     }
-    assert "job_audio failed" in caplog.text
+    assert "audio: " in caplog.text
