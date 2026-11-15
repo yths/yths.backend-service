@@ -3,15 +3,14 @@ from unittest.mock import patch
 
 import pacman_post_transaction
 
-
 _PwEntry = namedtuple("PwEntry", ["pw_name", "pw_uid", "pw_gid", "pw_shell"])
 
 
-def _entry(name, uid, shell="/bin/bash"):
+def _entry(name: str, uid: int, shell: str = "/bin/bash") -> tuple:
     return _PwEntry(pw_name=name, pw_uid=uid, pw_gid=uid, pw_shell=shell)
 
 
-def test_primary_user_returns_lowest_regular_uid():
+def test_primary_user_returns_lowest_regular_uid() -> None:
     fake = [
         _entry("root", 0),
         _entry("bin", 1, "/usr/bin/nologin"),
@@ -24,7 +23,7 @@ def test_primary_user_returns_lowest_regular_uid():
     assert u.pw_name == "user"
 
 
-def test_primary_user_returns_none_when_no_regular_users():
+def test_primary_user_returns_none_when_no_regular_users() -> None:
     fake = [
         _entry("root", 0),
         _entry("bin", 1, "/usr/bin/nologin"),
@@ -34,7 +33,7 @@ def test_primary_user_returns_none_when_no_regular_users():
         assert pacman_post_transaction._primary_user() is None
 
 
-def test_primary_user_skips_nologin_shells():
+def test_primary_user_skips_nologin_shells() -> None:
     fake = [
         _entry("svc", 1000, "/usr/bin/nologin"),
         _entry("real", 1001, "/bin/bash"),
@@ -44,7 +43,7 @@ def test_primary_user_skips_nologin_shells():
     assert u.pw_name == "real"
 
 
-def test_primary_user_skips_false_shells():
+def test_primary_user_skips_false_shells() -> None:
     fake = [
         _entry("svc", 1000, "/bin/false"),
         _entry("real", 1001, "/bin/bash"),
@@ -54,7 +53,7 @@ def test_primary_user_skips_false_shells():
     assert u.pw_name == "real"
 
 
-def test_primary_user_skips_uids_above_range():
+def test_primary_user_skips_uids_above_range() -> None:
     fake = [
         _entry("nobody", 65534, "/bin/bash"),
         _entry("svc", 60000, "/bin/bash"),
@@ -65,7 +64,7 @@ def test_primary_user_skips_uids_above_range():
     assert u.pw_name == "real"
 
 
-def test_primary_user_skips_system_uids_below_1000():
+def test_primary_user_skips_system_uids_below_1000() -> None:
     fake = [
         _entry("daemon", 999, "/bin/bash"),
         _entry("real", 1000, "/bin/bash"),

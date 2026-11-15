@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Arm the pre-commit gate for this clone.
+#
+#     hooks/enable
+#
+# Git will not let a repository configure its own hooks: `core.hooksPath` is local
+# configuration, outside version control, so that cloning can never run code its author
+# chose. The cost is that every fresh clone starts with the gate off and nothing says so.
+# This is the one command that turns it on; `./install.sh --dev` runs it.
+#
+# Idempotent: safe to run again.
+
+set -uo pipefail
+
+if ! repository_root="$(git rev-parse --show-toplevel 2>/dev/null)"; then
+    printf 'not a git repository, so there are no hooks to enable\n' >&2
+    exit 1
+fi
+cd "$repository_root" || exit 1
+
+if [ ! -x hooks/pre-commit ]; then
+    printf 'hooks/pre-commit is missing or not executable\n' >&2
+    exit 1
+fi
+
+# Relative, not absolute: git resolves it against the top of the working tree, so the
+# setting survives the clone being moved.
+git config core.hooksPath hooks
+
+if [ "$(git config --get core.hooksPath)" != "hooks" ]; then
+    printf 'could not set core.hooksPath\n' >&2
+    exit 1
+fi
+
+printf 'pre-commit gate enabled: ruff and pytest now run on every commit\n'

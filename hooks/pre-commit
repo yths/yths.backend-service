@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Pre-commit gate for yths.backend-service: ruff, then pytest.
+#
+# Arm it once per clone -- `./install.sh --dev` does this for you:
+#     hooks/enable
+#
+# Bypass a single commit with `git commit --no-verify` when you genuinely need to.
+#
+# Both run against the working tree, not the staged snapshot: the service runs from this
+# tree, so "the tree is clean" is the property worth defending.
+
+set -uo pipefail
+
+repository_root="$(git rev-parse --show-toplevel)"
+cd "$repository_root" || exit 1
+
+status=0
+
+printf '  ruff     '
+if ! command -v ruff >/dev/null 2>&1; then
+    printf 'SKIP  ruff is not installed (./install.sh --dev, see CONTRIBUTING.md)\n'
+    status=1
+elif output="$(ruff check . 2>&1)"; then
+    printf 'ok\n'
+else
+    printf 'FAIL\n%s\n\n' "$output"
+    status=1
+fi
+
+printf '  tests    '
+if ! command -v pytest >/dev/null 2>&1; then
+    printf 'SKIP  pytest is not installed (./install.sh --dev, see CONTRIBUTING.md)\n'
+    status=1
+elif output="$(pytest 2>&1)"; then
+    printf 'ok\n'
+else
+    printf 'FAIL\n%s\n\n' "$output"
+    status=1
+fi
+
+if [ "$status" -ne 0 ]; then
+    printf 'commit refused. fix the above, or use --no-verify to bypass.\n'
+fi
+
+exit "$status"

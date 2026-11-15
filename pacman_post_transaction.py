@@ -23,20 +23,16 @@ import redis.exceptions
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import update_count
 
-
-logging.basicConfig(
-    level=logging.WARNING,
-    format="%(levelname)s: %(message)s",
-)
+logger = logging.getLogger("pacman-redis-updates")
 
 HOST = os.environ.get("BACKEND_REDIS_HOST", "localhost")
-PORT = int(os.environ.get("BACKEND_REDIS_PORT", 6379))
-DB = int(os.environ.get("BACKEND_REDIS_DB", 1))
+PORT = int(os.environ.get("BACKEND_REDIS_PORT", "6379"))
+DB = int(os.environ.get("BACKEND_REDIS_DB", "1"))
 
 STREAM_MAXLEN = 86400
 
 
-def _primary_user():
+def _primary_user() -> pwd.struct_passwd | None:
     """Lowest-UID regular user with a real login shell, or None."""
     candidates = [
         e for e in pwd.getpwall()
@@ -46,11 +42,12 @@ def _primary_user():
     return min(candidates, key=lambda e: e.pw_uid) if candidates else None
 
 
-def main():
+def main() -> None:
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
     if os.geteuid() == 0:
         user = _primary_user()
         if user is None:
-            logging.error("no regular user available; cannot drop privileges")
+            logger.error("no regular user available; cannot drop privileges")
             return
         os.execvp(
             "runuser",
@@ -61,7 +58,7 @@ def main():
     try:
         outstanding = update_count.count_outstanding_updates()
     except OSError:
-        logging.exception("update count failed")
+        logger.exception("update count failed")
         outstanding = 0
 
     try:
@@ -75,7 +72,7 @@ def main():
             maxlen=STREAM_MAXLEN, approximate=True,
         )
     except redis.exceptions.RedisError:
-        logging.exception("redis write failed")
+        logger.exception("redis write failed")
 
 
 if __name__ == "__main__":

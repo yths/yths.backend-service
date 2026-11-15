@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Live TUI showing every key in the configured Redis DB.
 
-Connection env vars mirror configuration/qtile/config.py:
+Connects with the same environment variables as monitor.py:
     BACKEND_REDIS_HOST (default: localhost)
     BACKEND_REDIS_PORT (default: 6379)
     BACKEND_REDIS_DB   (default: 1)
@@ -14,6 +14,7 @@ import sys
 import termios
 import time
 import tty
+from typing import Any
 
 import redis
 import redis.exceptions
@@ -23,7 +24,6 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-
 KEYBINDINGS = [
     ("q", "quit (Ctrl+C also works)"),
     ("?  /  h", "toggle this help"),
@@ -31,11 +31,11 @@ KEYBINDINGS = [
 
 
 HOST = os.environ.get("BACKEND_REDIS_HOST", "localhost")
-PORT = int(os.environ.get("BACKEND_REDIS_PORT", 6379))
-DB = int(os.environ.get("BACKEND_REDIS_DB", 1))
+PORT = int(os.environ.get("BACKEND_REDIS_PORT", "6379"))
+DB = int(os.environ.get("BACKEND_REDIS_DB", "1"))
 
 
-def connect():
+def connect() -> redis.Redis:
     pool = redis.ConnectionPool(
         host=HOST,
         port=PORT,
@@ -47,7 +47,7 @@ def connect():
     return redis.Redis(connection_pool=pool)
 
 
-def _decode(value):
+def _decode(value: object) -> str:
     if isinstance(value, bytes):
         try:
             return value.decode("utf-8")
@@ -56,14 +56,14 @@ def _decode(value):
     return str(value)
 
 
-def _truncate(text, limit=80):
+def _truncate(text: str, limit: int = 80) -> str:
     text = text.replace("\n", " ")
     if len(text) > limit:
         return text[: limit - 1] + "…"
     return text
 
 
-def _format_measurement(payload):
+def _format_measurement(payload: object) -> str:
     """Render a stream entry the way the qtile widgets consume it."""
     raw = payload.get(b"measurement") if isinstance(payload, dict) else None
     if raw is not None:
@@ -80,7 +80,7 @@ def _format_measurement(payload):
     return _truncate(rendered) if rendered else "[no fields]"
 
 
-def _stream_age(eid_str):
+def _stream_age(eid_str: str) -> str:
     """Age of a stream entry id ('<ms>-<seq>') as a short human string."""
     try:
         ms = int(eid_str.split("-", 1)[0])
@@ -98,7 +98,7 @@ def _stream_age(eid_str):
     return f"{age_s / 86400:.1f}d"
 
 
-def peek(r, key, ktype):
+def peek(r: redis.Redis, key: bytes, ktype: str) -> tuple[str, str, str]:  # noqa: PLR0911 -- one return per Redis type
     """Return (size, age, latest_repr) for a key based on its type."""
     if ktype == "stream":
         try:
@@ -148,7 +148,7 @@ def peek(r, key, ktype):
     return ("?", "—", f"[unknown type: {ktype}]")
 
 
-def scan_keys(r):
+def scan_keys(r: redis.Redis) -> list[bytes]:
     keys = []
     for key in r.scan_iter(match="*", count=200):
         keys.append(key)
@@ -156,7 +156,7 @@ def scan_keys(r):
     return keys
 
 
-def _help_panel():
+def _help_panel() -> Panel:
     text = Text()
     for i, (key, desc) in enumerate(KEYBINDINGS):
         if i:
@@ -166,7 +166,7 @@ def _help_panel():
     return Panel(text, title="keys", border_style="dim", expand=False)
 
 
-def render(r, last_update_ts, error, show_help=False):
+def render(r: redis.Redis, last_update_ts: float, error: str | None, show_help: bool = False) -> Table | Group:
     title = f"Redis @ {HOST}:{PORT} db={DB}"
     if error:
         caption = f"[red]error:[/red] {error}   ·   press ? for help"
@@ -181,7 +181,7 @@ def render(r, last_update_ts, error, show_help=False):
     table.add_column("age", justify="right", style="yellow", no_wrap=True)
     table.add_column("latest", overflow="fold")
 
-    def _wrap(t):
+    def _wrap(t: Table) -> Table | Group:
         return Group(t, _help_panel()) if show_help else t
 
     if error:
@@ -212,7 +212,7 @@ def render(r, last_update_ts, error, show_help=False):
     return _wrap(table)
 
 
-def _setup_stdin():
+def _setup_stdin() -> list[Any] | None:
     if not sys.stdin.isatty():
         return None
     old = termios.tcgetattr(sys.stdin)
@@ -220,12 +220,12 @@ def _setup_stdin():
     return old
 
 
-def _restore_stdin(old):
+def _restore_stdin(old: list[Any] | None) -> None:
     if old is not None:
         termios.tcsetattr(sys.stdin, termios.TCSADRAIN, old)
 
 
-def _poll_key(timeout):
+def _poll_key(timeout: float) -> str | None:
     """Wait up to `timeout` seconds for a key press; return the char or None."""
     if not sys.stdin.isatty():
         time.sleep(timeout)
@@ -239,7 +239,7 @@ def _poll_key(timeout):
         return None
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--interval",
@@ -257,7 +257,8 @@ def main():
 
     old_tty = _setup_stdin()
     try:
-        with Live(render(r, last_update, error, show_help), console=console, refresh_per_second=4, screen=False) as live:
+        initial = render(r, last_update, error, show_help)
+        with Live(initial, console=console, refresh_per_second=4, screen=False) as live:
             while True:
                 try:
                     r.ping()
