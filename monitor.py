@@ -77,6 +77,13 @@ def job_stream(r, host=OBS_HOST, port=OBS_PORT, password=None):
     )
 
 
+def vpn_connected():
+    """Whether a NordVPN tunnel is up. /sys/class/net/<iface> is the kernel's view of the
+    link, so it can't drift with CLI format changes or transient daemon errors. nordlynx
+    is the default NordLynx (WireGuard) tunnel; nordtun is the OpenVPN one."""
+    return any(os.path.exists(f"/sys/class/net/{n}") for n in ("nordlynx", "nordtun"))
+
+
 def job_location(r, token=None):
     # Composite payload — a partial result would mislead consumers, so this
     # job is the one exception to the "always xadd" rule: skip on error.
@@ -90,6 +97,9 @@ def job_location(r, token=None):
 
         ip_address = data["ip"]
         timezone = data["timezone"]
+        # ipinfo geolocates the public IP, which behind a VPN is the exit server's. Recorded
+        # so a client can tell "where this machine is" from "where its traffic leaves".
+        via_vpn = vpn_connected()
 
         response = requests.get(
             f"https://api.sunrisesunset.io/json?lat={latitude}&lng={longitude}&timezone={timezone}&time_format=24",
@@ -110,6 +120,7 @@ def job_location(r, token=None):
                         "timezone": timezone,
                         "sunrise": sunrise,
                         "sunset": sunset,
+                        "vpn": via_vpn,
                     }
                 )
             },
@@ -252,12 +263,7 @@ def job_powersupply(r):
 
 
 def job_vpn(r):
-    # /sys/class/net/<iface> is the kernel's view of the link, so it can't
-    # drift with CLI format changes or transient daemon errors. nordlynx is
-    # the default NordLynx (WireGuard) tunnel; nordtun is the OpenVPN one.
-    connected = any(
-        os.path.exists(f"/sys/class/net/{n}") for n in ("nordlynx", "nordtun")
-    )
+    connected = vpn_connected()
     country = ""
     city = ""
 

@@ -115,3 +115,4 @@ def test_the_stream_carries_batteries_and_the_cached_tlp_status(monkeypatch):
         "batteries": {"BAT0": {"capacity": "84", "status": "Full"}},
         "tlp": {"profile": "performance/PRF"},
     }
+
