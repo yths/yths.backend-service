@@ -10,8 +10,8 @@ python3 redis_debug.py
 
 Keybindings:
 
-* `q` (or `Ctrl+C`) — quit
-* `?` / `h` — toggle the help panel
+- `q` (or `Ctrl+C`) — quit
+- `?` / `h` — toggle the help panel
 
 The tool honours the same `BACKEND_REDIS_*` environment variables as the service.
 
@@ -27,17 +27,40 @@ This is the fastest way to verify that `checkupdates` and `yay -Qua` are wired u
 
 ## Test the OBS Connection
 
-If the `stream` widget on the client side stays at `obs: false`, the service is unable to reach OBS WebSocket. Common causes:
+If the `broadcast` stream stays at `obs: false` while OBS is open, the service is unable to reach the OBS WebSocket. Common causes:
 
-* OBS isn't running, or the WebSocket plugin isn't enabled.
-* `BACKEND_OBS_HOST` / `BACKEND_OBS_PORT` point at the wrong endpoint.
-* `OBS_PASSWORD` in `~/.config/credentials.json` doesn't match OBS WebSocket's configured password (an empty string disables auth on both sides).
+- OBS isn't running, or the WebSocket plugin isn't enabled.
+- `BACKEND_OBS_HOST` / `BACKEND_OBS_PORT` point at the wrong endpoint.
+- `OBS_PASSWORD` in `~/.config/credentials.json` doesn't match OBS WebSocket's configured password (an empty string disables auth on both sides).
 
-Tail the journal for the service to see the OBS error message:
+A refused connection is logged once, when it starts; tail the journal to see it:
 
 ```bash
 journalctl --user -u backend -f
 ```
+
+## Run One Job by Hand
+
+Every job is a `run` function that takes a Redis client, so one can be run once, in the
+foreground, against a scratch database — useful when a stream looks wrong and the journal
+says nothing:
+
+```bash
+BACKEND_REDIS_DB=15 python -c 'import monitor, jobs.audio; jobs.audio.run(monitor.connect_redis())'
+redis-cli -n 15 XREVRANGE audio + - COUNT 1
+redis-cli -n 15 FLUSHDB
+```
+
+## Run the Service in the Foreground
+
+Stop the unit first, so two processes do not write the same streams:
+
+```bash
+systemctl --user stop backend
+python monitor.py
+```
+
+`Ctrl+C` stops it; `systemctl --user start backend` hands back to systemd.
 
 ## Reset a Stream Without Restarting
 
