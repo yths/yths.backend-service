@@ -7,13 +7,17 @@ Each stream stores entries with a single `measurement` field containing a JSON o
 | Stream         | Frequency               | Payload keys                                                                                                       |
 | -------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `bluetooth`    | 1 s                     | map of `<MAC>` → `{ "capacity": <int>\|"Unknown" }`                                                                |
-| `power_supply` | 1 s                     | `grid: bool`, `batteries: { <name>: { "capacity": str, "status": str } }`                                          |
+| `power_supply` | 1 s (`tlp` every 60 s)  | `grid: bool`; `batteries: { <name>: { capacity: str, status: str, energy_now_wh, energy_full_wh, energy_full_design_wh, health (% of design), cycle_count, power_w, seconds_left (to empty, or to the end threshold while charging), charge_start_threshold, charge_end_threshold, technology, model } }`, each number `null` where the driver has no file; `tlp: { enabled: bool, profile: str, power_source: str } \| null` |
 | `audio`        | 1 s                     | `muted: bool`, `volume: int`, `active_sink: str?` (description of the sink currently RUNNING; omitted if pactl is unavailable or no sink is RUNNING and no default exists) |
 | `stream`       | 1 s                     | `streaming: bool`, `obs: bool`                                                                                     |
 | `vpn`          | 10 s                    | `connected: bool`, `country: str`, `city: str`                                                                     |
 | `updates`      | hourly (+ pacman hook)  | `outstanding_updates: int`                                                                                         |
 | `claude_usage` | 30 s                    | `available: bool`; when false only `reason: str` (`no_config`, `no_cache`, `bad_response`, `other_account`). When true: `limits: [{ kind, percent, severity, resets_at, resets_in, … }]`, `five_hour` and `seven_day` windows (`utilization`, `resets_at`, `resets_in`), `extra_usage`, `fetched_at: str`, `age: int` (seconds), `stale: bool` |
 | `location`     | hourly at xx:30         | `latitude: float`, `longitude: float`, `ip_address: str`, `timezone: str`, `sunrise: str`, `sunset: str`           |
+
+### Battery detail without root
+
+`tlp-stat -b` shows battery health, cycle count and charge thresholds, but it needs root and this service runs as the user. Every figure it prints for a battery comes from `/sys/class/power_supply/BAT*`, so `power_status.py` reads those files directly. Batteries that report charge (µAh) rather than energy are converted at the present voltage. The only TLP command used is `tlp-stat -s`, which needs no root and is the one source for the active profile. It runs once a minute, and `power_supply` carries the last result; `tlp` is `null` where TLP is not installed.
 
 ### Where `claude_usage` comes from
 

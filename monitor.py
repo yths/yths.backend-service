@@ -14,6 +14,7 @@ import schedule
 import obsws_python
 
 import claude_usage
+import power_status
 import subprocess_safe
 import update_count
 
@@ -226,28 +227,26 @@ def job_bluetooth(r, manager):
     )
 
 
+#: The last ``tlp-stat -s`` reading, refreshed by ``job_tlp``. Kept apart from the 1 Hz
+#: power_supply job because spawning tlp-stat every second would cost more than the
+#: profile it reports ever changes.
+_tlp_status = None
+
+
+def job_tlp():
+    global _tlp_status
+    _tlp_status = power_status.read_tlp_status()
+
+
 def job_powersupply(r):
-    grid = True
-    batteries = dict()
     try:
-        for filename in os.listdir("/sys/class/power_supply/"):
-            if filename.startswith("BAT"):
-                with open(
-                    os.path.join("/sys/class/power_supply/", filename, "capacity")
-                ) as f:
-                    capacity = f.read().strip()
-                with open(
-                    os.path.join("/sys/class/power_supply/", filename, "status")
-                ) as f:
-                    status = f.read().strip()
-                    if status == "Discharging":
-                        grid = False
-                batteries[filename] = {"capacity": capacity, "status": status}
+        grid, batteries = power_status.read_batteries()
     except OSError:
         logging.exception("job_powersupply failed")
+        grid, batteries = True, {}
     r.xadd(
         "power_supply",
-        {"measurement": json.dumps({"grid": grid, "batteries": batteries})},
+        {"measurement": json.dumps({"grid": grid, "batteries": batteries, "tlp": _tlp_status})},
         maxlen=STREAM_MAXLEN, approximate=True,
     )
 
@@ -330,6 +329,7 @@ if __name__ == "__main__":
         credentials = {}
 
     schedule.every().second.do(run_threaded, job_bluetooth, r=r, manager=manager)
+    schedule.every().minute.do(run_threaded, job_tlp)
     schedule.every().second.do(run_threaded, job_powersupply, r=r)
     schedule.every().hour.do(run_threaded, job_updates, r=r)
     schedule.every().hour.at(":30").do(
