@@ -13,6 +13,7 @@ import requests
 import schedule
 import obsws_python
 
+import claude_usage
 import subprocess_safe
 import update_count
 
@@ -283,6 +284,21 @@ def job_vpn(r):
     )
 
 
+def job_claude_usage(r):
+    # Claude Code rewrites ~/.claude.json while it runs, so an unparseable file is usually a
+    # torn read rather than an outage: skip the tick and let the previous entry stand.
+    try:
+        config = claude_usage.read_config()
+    except (OSError, ValueError):
+        logging.warning("job_claude_usage: could not read the Claude Code config; skipping")
+        return
+    r.xadd(
+        "claude_usage",
+        {"measurement": json.dumps(claude_usage.build_measurement(config))},
+        maxlen=STREAM_MAXLEN, approximate=True,
+    )
+
+
 if __name__ == "__main__":
     try:
         r = redis.Redis(
@@ -325,6 +341,7 @@ if __name__ == "__main__":
         r=r, password=(credentials.get("OBS_PASSWORD") or None),
     )
     schedule.every(10).seconds.do(run_threaded, job_vpn, r=r)
+    schedule.every(30).seconds.do(run_threaded, job_claude_usage, r=r)
 
     schedule.run_all()
     try:

@@ -12,7 +12,12 @@ Each stream stores entries with a single `measurement` field containing a JSON o
 | `stream`       | 1 s                     | `streaming: bool`, `obs: bool`                                                                                     |
 | `vpn`          | 10 s                    | `connected: bool`, `country: str`, `city: str`                                                                     |
 | `updates`      | hourly (+ pacman hook)  | `outstanding_updates: int`                                                                                         |
+| `claude_usage` | 30 s                    | `available: bool`; when false only `reason: str` (`no_config`, `no_cache`, `bad_response`, `other_account`). When true: `limits: [{ kind, percent, severity, resets_at, resets_in, … }]`, `five_hour` and `seven_day` windows (`utilization`, `resets_at`, `resets_in`), `extra_usage`, `fetched_at: str`, `age: int` (seconds), `stale: bool` |
 | `location`     | hourly at xx:30         | `latitude: float`, `longitude: float`, `ip_address: str`, `timezone: str`, `sunrise: str`, `sunset: str`           |
+
+### Where `claude_usage` comes from
+
+Claude Code fetches the account's plan limits itself and caches the last response in its global config, `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`), under `cachedUsageUtilization`. `claude_usage.py` reads that cache instead of calling the endpoint Claude Code calls. That endpoint is undocumented, and calling it would mean a second process holding the account's OAuth token. The cost is that a reading is only as fresh as Claude Code's last fetch: `stale` is set when that fetch is more than 15 minutes old, or when a window has reset since. Only usage figures are published; the account details stored beside the cache are not.
 
 ## Scheduling and Concurrency
 

@@ -1,6 +1,6 @@
 # Backend Service
 
-A system metrics collector that publishes bluetooth, power supply, audio, OBS streaming, VPN, geolocation, and system-update data to Redis streams. Designed as a theme-agnostic data source for live dashboards and status widgets.
+A system metrics collector that publishes bluetooth, power supply, audio, OBS streaming, VPN, geolocation, system-update and Claude plan-usage data to Redis streams. Designed as a theme-agnostic data source for live dashboards and status widgets.
 
 ## Getting Started
 
