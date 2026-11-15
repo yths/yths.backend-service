@@ -3,24 +3,6 @@
 Open work only. An item is deleted when it is done; the commit that closes it says how, and
 `git log -- docs/issues.md` keeps every entry that was ever here.
 
-## Clients (yths.dot-files)
-
-- [ ] Delete the `broadcast` → `stream` fallback in `configuration/qtile/shared/stream.py`
-    - (2026-11-15) this service now publishes `broadcast`. The fallback can go once no
-      machine runs a backend older than this commit; its comment there dates the rename to
-      2026-08-30 and to a `jobs/broadcast.py`, neither of which happened until now.
-
-- [ ] Let `bootstrap.sh` call `./install.sh` instead of repeating its steps
-    - (2026-11-15) it copies `backend.service` and the hook files itself, and lists the
-      backend packages in its own `setup.toml`. Both copies can drift from this repository:
-      its unit copy assumes the clone sits beside the dot files, and its package list is a
-      second source of truth beside [setup.toml](../setup.toml) here.
-
-- [ ] `install_credentials` overwrites `~/.config/credentials.json` with only what it asked for
-    - (2026-11-15) it collects `IPINFO_TOKEN` and writes a new file, so an `OBS_PASSWORD`
-      already there is moved to a `.bak` and stops being read. `./install.sh` here merges
-      instead: it asks only for missing keys and keeps the rest.
-
 ## Monitor
 
 - [ ] An unreachable Redis logs a traceback per job per tick
