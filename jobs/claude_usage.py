@@ -9,6 +9,9 @@ This job therefore asks the endpoint itself, at most every ``FETCH_EVERY``, with
 token Claude Code keeps in ``~/.claude/.credentials.json``, and publishes whichever of that
 answer and Claude Code's cache is newer. The endpoint is undocumented, so any answer it does
 not like is treated as an outage of the live source, not of the widget: the cache stands in.
+The one exception is a token the endpoint refuses. While the credentials file still holds
+that token and no reading is current, the payload is ``token_rejected`` in place of figures
+that only grow older: nothing here can mend it, and somebody has to sign in again.
 
 The token is only ever read. Refreshing it would rotate the refresh token Claude Code holds
 and sign it out, so an expired token simply waits for Claude Code to refresh it, and a
@@ -120,6 +123,15 @@ class LiveUsage:
 
     def _wait(self, delay: datetime.timedelta) -> None:
         self.next_attempt = self.clock() + delay.total_seconds()
+
+    def refuses(self, token: str | None) -> bool:
+        """Whether the endpoint refused ``token``, the one the credentials file holds now.
+
+        A token that has expired is ``None`` and is not refused: Claude Code replaces it the
+        next time it runs, with nobody signing in.
+        """
+        with self.lock:
+            return token is not None and self.rejected == _fingerprint(token)
 
     def refresh(self, token: str | None, account: str | None) -> None:
         """Ask the endpoint if it is due and ``token`` is usable; failures only log."""
@@ -279,5 +291,11 @@ def run(r: redis.Redis) -> None:
         logger.warning("claude_usage: could not read the Claude Code config, skipping: %s", error)
         return
     account = (config.get("oauthAccount") or {}).get("accountUuid") if isinstance(config, dict) else None
-    _live.refresh(read_token(), account)
-    publish(r, "claude_usage", build_measurement(newest_cache(config, _live.latest)))
+    token = read_token()
+    _live.refresh(token, account)
+    measurement = build_measurement(newest_cache(config, _live.latest))
+    # A current reading is shown whoever fetched it. Without one, a refused token is the
+    # reason there is none, and the only reason a client can tell somebody to act on.
+    if _live.refuses(token) and not (measurement["available"] and not measurement["stale"]):
+        measurement = _unavailable("token_rejected")
+    publish(r, "claude_usage", measurement)

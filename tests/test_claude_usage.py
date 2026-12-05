@@ -189,6 +189,53 @@ def test_a_refused_token_is_not_sent_again_but_a_new_one_is() -> None:
     assert live.rejected is None
 
 
+def refused(monkeypatch: pytest.MonkeyPatch, token: str | None = "token-a") -> Mock:  # noqa: S107 -- a placeholder
+    """Run the job once with a token the endpoint refuses, then with ``token`` in the file."""
+    live = claude_usage.LiveUsage(get=Mock(return_value=response(401)))
+    monkeypatch.setattr(claude_usage, "_live", live)
+    monkeypatch.setattr(claude_usage, "read_token", lambda: "token-a")
+    claude_usage.run(Mock())
+    monkeypatch.setattr(claude_usage, "read_token", lambda: token)
+    r = Mock()
+    claude_usage.run(r)
+    return json.loads(r.xadd.call_args.args[1]["measurement"])
+
+
+def old_config() -> dict[str, Any]:
+    return config(fetched=datetime.datetime.now(datetime.UTC) - datetime.timedelta(hours=2))
+
+
+def current_config() -> dict[str, Any]:
+    """A cache fetched just now, each of its windows resetting later than the real clock says."""
+    now = datetime.datetime.now(datetime.UTC)
+    later = (now + datetime.timedelta(hours=1)).isoformat()
+    current = config(fetched=now, session_reset=later)
+    utilization = current["cachedUsageUtilization"]["utilization"]
+    for entry in (utilization["seven_day"], *utilization["limits"]):
+        entry["resets_at"] = later
+    return current
+
+
+@pytest.mark.parametrize("read", [old_config, lambda: None])
+def test_a_refused_token_is_the_reason_when_no_reading_is_current(
+    monkeypatch: pytest.MonkeyPatch, read: Any,
+) -> None:
+    monkeypatch.setattr(claude_usage, "read_config", read)
+    assert refused(monkeypatch) == {"available": False, "reason": "token_rejected"}
+
+
+def test_a_refused_token_does_not_hide_a_reading_claude_code_just_made(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(claude_usage, "read_config", current_config)
+    measurement = refused(monkeypatch)
+    assert measurement["available"] is True and measurement["stale"] is False
+
+
+def test_an_expired_token_is_not_a_refused_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(claude_usage, "read_config", old_config)
+    measurement = refused(monkeypatch, token=None)
+    assert measurement["available"] is True and measurement["stale"] is True
+
+
 def test_rate_limiting_honours_retry_after() -> None:
     live, get, clock = source(response(429, headers={"Retry-After": "120"}), response())
     live.refresh("token-a", ACCOUNT)
