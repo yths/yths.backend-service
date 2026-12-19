@@ -52,6 +52,7 @@ known-first-party = [
     "update_count",
     "redis_debug",
     "capture_preview",
+    "backfill_portfolio",
     "pacman_post_transaction",
 ]
 

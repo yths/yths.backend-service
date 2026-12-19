@@ -49,6 +49,7 @@ an inline `# noqa`.
 | `jobs/` | one module per Redis stream, named after it, each exposing `run` |
 | `subprocess_safe.py`, `update_count.py`, `pacman_post_transaction.py` | the pacman hook and what it imports |
 | `redis_debug.py` | a live terminal viewer for the streams |
+| `backfill_portfolio.py` | run by hand, once: puts the portfolio's past into its stream |
 | `capture_preview.py`, `docs/preview/` | the README's picture and what draws it |
 | `install.sh`, `setup.toml`, `backend.service`, `redis-updates.hook` | installation |
 

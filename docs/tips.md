@@ -116,6 +116,18 @@ python monitor.py
 
 `Ctrl+C` stops it; `systemctl --user start backend` hands back to systemd.
 
+## Give the Portfolio Stream Its Past
+
+The `portfolio` stream starts on the day the service first ran; the broker remembers the days before. With `sc` signed in:
+
+```bash
+python3 backfill_portfolio.py --dry-run   # what would change
+python3 backfill_portfolio.py             # put the past in
+python3 backfill_portfolio.py --remove    # take it out again
+```
+
+It rewrites the stream in one transaction while the service runs, and leaves every entry the service wrote as it is. Run it once; run it again after a stream was reset. [notes.md](notes.md#where-portfolio-comes-from) says what the entries it adds hold and how to tell them from the others.
+
 ## Reset a Stream Without Restarting
 
 Streams are capped, but you can clear one explicitly if you want a clean slate (e.g. after fixing a misbehaving job):

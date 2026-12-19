@@ -14,7 +14,9 @@ pytest tests/test_audio.py -v
 
 ## What Is Covered
 
-One file per module under test, named for it: `test_<stream>.py` for `jobs/<stream>.py`.
+One file per module under test, named for it: `test_<stream>.py` for `jobs/<stream>.py`,
+and `test_backfill_portfolio.py` for the script that rewrites a stream, against a pipeline
+that records what it is told.
 Most tests guard a defect that actually occurred — a token in a URL, a socket leaked once a
 second, a missing `yay` zeroing the update count — and the comment above each names the
 failure it prevents, because a test whose purpose is not obvious gets deleted the first time

@@ -96,15 +96,15 @@ def ask() -> Any:
         return None
 
 
-def _number(value: object) -> float | None:
+def number(value: object) -> float | None:
     """``value`` as a float. ``sc`` passes amounts on as numbers or as decimal strings."""
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         return None
     try:
-        number = float(value)
+        amount = float(value)
     except ValueError:
         return None
-    return number if math.isfinite(number) else None
+    return amount if math.isfinite(amount) else None
 
 
 def _unavailable(reason: str) -> dict[str, Any]:
@@ -123,7 +123,7 @@ def build_measurement(envelope: Any) -> dict[str, Any]:
     data = envelope.get("data")
     result = data.get("result") if isinstance(data, dict) else None
     valuation = result.get("valuation") if isinstance(result, dict) else None
-    total = _number(valuation.get("total")) if isinstance(valuation, dict) else None
+    total = number(valuation.get("total")) if isinstance(valuation, dict) else None
     if total is None:
         return _unavailable("bad_response")
 
@@ -131,15 +131,15 @@ def build_measurement(envelope: Any) -> dict[str, Any]:
     valued_at = timestamps.get("valuation_timestamp_utc") if isinstance(timestamps, dict) else None
     performance = result.get("performance")
     returns = {
-        item["timeframe"].lower(): _number(item.get("simpleAbsoluteReturn"))
+        item["timeframe"].lower(): number(item.get("simpleAbsoluteReturn"))
         for item in (performance if isinstance(performance, list) else [])
         if isinstance(item, dict) and isinstance(item.get("timeframe"), str)
     }
     return {
         "available": True,
         "total": total,
-        "securities": _number(valuation.get("securities")),
-        "crypto": _number(valuation.get("crypto")),
+        "securities": number(valuation.get("securities")),
+        "crypto": number(valuation.get("crypto")),
         "valued_at": valued_at if isinstance(valued_at, str) else None,
         "returns": returns,
     }
