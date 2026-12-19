@@ -30,7 +30,9 @@ yay -S --needed pacman-contrib
 
 On another distribution, install a Redis-compatible server and the Python packages
 `redis`, `requests`, `schedule`, `PyGObject` and `obsws-python` for the system interpreter
-the unit runs, `/usr/bin/python3`.
+the unit runs, `/usr/bin/python3`. The `updates` stream counts with the distribution's own
+package manager: pacman on Arch and its derivatives, apt on Debian and Ubuntu and theirs, dnf
+on Fedora and RHEL and theirs. Anywhere else it publishes `null`, not a count.
 
 Check that the interpreter sees them:
 
@@ -94,6 +96,10 @@ sudo install -m 644 redis-updates.hook /etc/pacman.d/hooks/redis-updates.hook
 
 The installed copies are snapshots: re-run these commands, or `./install.sh`, after changing
 any of the three Python files.
+
+pacman runs the hook as root, and the commands that count updates refuse root, so the hook
+hands over to the first regular user: the lowest UID between `UID_MIN` and `UID_MAX` of
+`/etc/login.defs` that has a login shell.
 
 ## 7. Sign In to Scalable (optional)
 

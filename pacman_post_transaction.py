@@ -6,8 +6,9 @@ new state immediately instead of waiting up to an hour for the next tick
 of job_updates in monitor.py.
 
 When invoked as root (the pacman-hook case), re-execs itself via runuser
-as the lowest-UID regular user (UID 1000..59999, with a real login shell)
-before counting updates, since checkupdates and yay refuse to run as root.
+as the lowest-UID regular user (a UID in the range /etc/login.defs gives to
+regular users, with a real login shell) before counting updates, since
+checkupdates and yay refuse to run as root.
 """
 import json
 import logging
@@ -30,11 +31,39 @@ PORT = int(os.environ.get("BACKEND_REDIS_PORT", "6379"))
 DB = int(os.environ.get("BACKEND_REDIS_DB", "1"))
 
 
+LOGIN_DEFS = "/etc/login.defs"
+#: What useradd falls back to where login.defs does not say, and what most distributions ship.
+DEFAULT_UID_RANGE = (1000, 60000)
+
+
+def _uid_range(path: str = LOGIN_DEFS) -> tuple[int, int]:
+    """The UIDs this distribution gives to regular users, both ends included.
+
+    ``UID_MIN`` and ``UID_MAX`` of login.defs are the distribution's own statement of it:
+    useradd allocates from that range, and a system that starts its users elsewhere says so
+    there.
+    """
+    found: dict[str, int] = {}
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                fields = line.split("#", 1)[0].split()
+                if len(fields) == 2 and fields[0] in ("UID_MIN", "UID_MAX"):
+                    try:
+                        found[fields[0]] = int(fields[1], 0)
+                    except ValueError:
+                        continue
+    except OSError:
+        pass
+    return found.get("UID_MIN", DEFAULT_UID_RANGE[0]), found.get("UID_MAX", DEFAULT_UID_RANGE[1])
+
+
 def _primary_user() -> pwd.struct_passwd | None:
     """Lowest-UID regular user with a real login shell, or None."""
+    lowest, highest = _uid_range()
     candidates = [
         e for e in pwd.getpwall()
-        if 1000 <= e.pw_uid < 60000
+        if lowest <= e.pw_uid <= highest
         and not e.pw_shell.endswith(("nologin", "false"))
     ]
     return min(candidates, key=lambda e: e.pw_uid) if candidates else None
@@ -53,11 +82,14 @@ def main() -> None:
              sys.executable, os.path.abspath(__file__)],
         )
 
+    # None is "not known", which a count of 0 would hide: see update_count.UncountableError.
+    outstanding: int | None = None
     try:
         outstanding = update_count.count_outstanding_updates()
     except OSError:
         logger.exception("update count failed")
-        outstanding = 0
+    except update_count.UncountableError as error:
+        logger.warning("updates cannot be counted: %s", error)
 
     try:
         r = redis.Redis(
