@@ -1,9 +1,9 @@
 # Tests
 
 The logic of each job — parsing `pactl`, `nordvpn status`, `tlp-stat` and the sysfs battery
-files, building the Claude usage payload, choosing what to publish when a command fails —
-checked without Redis, D-Bus, a sound card or a network. Redis is a `Mock`, subprocesses and
-HTTP calls are monkeypatched, and filesystem fixtures live in `tmp_path`.
+files, building the Claude usage and portfolio payloads, choosing what to publish when a
+command fails — checked without Redis, D-Bus, a sound card or a network. Redis is a `Mock`,
+subprocesses and HTTP calls are monkeypatched, and filesystem fixtures live in `tmp_path`.
 
 ```bash
 pytest                         # from the repository root

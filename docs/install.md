@@ -3,7 +3,7 @@
 `./install.sh` performs every step below on Arch Linux. Follow this document to install by
 hand, on another distribution, or to see what the script does.
 
-The service polls system state and two external APIs and writes the results to Redis.
+The service polls system state and a few external APIs and writes the results to Redis.
 Treat `~/.config/credentials.json` as sensitive: it holds an API token and, optionally, the
 OBS WebSocket password.
 
@@ -95,6 +95,42 @@ sudo install -m 644 redis-updates.hook /etc/pacman.d/hooks/redis-updates.hook
 The installed copies are snapshots: re-run these commands, or `./install.sh`, after changing
 any of the three Python files.
 
+## 7. Sign In to Scalable (optional)
+
+The `portfolio` stream reads a Scalable Capital broker portfolio through the official
+[Scalable CLI](https://github.com/ScalableCapital/scalable-cli), `sc`. Without it the stream
+says `not_installed` and everything else works.
+
+Enable **Profile → Security → Agentic Investing** on the Scalable web platform. Then download
+the Linux tarball for your architecture from the CLI's
+[latest release](https://github.com/ScalableCapital/scalable-cli/releases/latest), check it
+as its `public-docs/verify-releases.md` describes, and put the binary where the service finds
+it:
+
+```bash
+sudo install -m 755 <extracted-directory>/sc /usr/local/bin/sc
+```
+
+Sign in, in a browser. `--local-read-only` makes `sc` refuse every command that writes, such
+as an order, for as long as the session lasts:
+
+```bash
+sc login --local-read-only
+sc broker overview
+```
+
+If the account has more than one broker portfolio, `sc broker portfolios` lists them and
+`sc broker context select --portfolio-id <PORTFOLIO_ID>` picks the one to record.
+
+Scalable ends every session seven days after its login. The stream then says
+`login_required` until you run `sc login --local-read-only` again; the next sample, at most
+five minutes later, picks the new session up without a restart.
+
+`sc` keeps its session in the desktop keyring, which the service reaches as a systemd user
+unit. Where there is no keyring the stream says `keyring_unavailable`: set
+`session_backend = "file"` under `[auth]` in `~/.config/scalable-cli/config.toml` and sign in
+again.
+
 ## Configuration
 
 The service reads its endpoints from environment variables. The defaults:
@@ -106,6 +142,9 @@ BACKEND_REDIS_DB=1
 BACKEND_OBS_HOST=localhost
 BACKEND_OBS_PORT=4455
 ```
+
+`BACKEND_SCALABLE_CLI` has no default: it is the path of the Scalable CLI when `sc` is not on
+the unit's `PATH`, or when `sc` there is another program of that name.
 
 To override one, put `KEY=VALUE` lines in `~/.config/backend.env`. The unit reads that file
 when it exists, and the pacman hook and `redis_debug.py` honour the same `BACKEND_REDIS_*`

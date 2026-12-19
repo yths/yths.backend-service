@@ -2,9 +2,9 @@
 
 A small daemon that samples the state of a Linux desktop — audio, Bluetooth batteries,
 power supply and TLP, VPN, OBS broadcasting, outstanding package updates, geolocation with
-sunrise and sunset, and Claude plan usage — and publishes each as a Redis stream. It holds
-no presentation logic: status bars and dashboards read whichever streams they want and draw
-them in their own style. The qtile bar in
+sunrise and sunset, Claude plan usage, and the value of a Scalable Capital portfolio — and
+publishes each as a Redis stream. It holds no presentation logic: status bars and dashboards
+read whichever streams they want and draw them in their own style. The qtile bar in
 [yths.dot-files](https://github.com/yths/yths.dot-files) is its main client.
 
 ## Install
@@ -25,8 +25,8 @@ stops; `--help` lists the rest. Re-run it after a `git pull` to apply an update.
   empty — and with it the sunrise and sunset times clients switch light and dark themes on.
   The installer asks for it.
 - Everything else the streams read is optional and degrades to an empty or default value:
-  PipeWire or PulseAudio, BlueZ, TLP, NordVPN, OBS. [setup.toml](setup.toml) lists which
-  stream each one feeds.
+  PipeWire or PulseAudio, BlueZ, TLP, NordVPN, OBS, the Scalable CLI. [setup.toml](setup.toml)
+  lists which stream each one feeds.
 
 ## Documentation
 

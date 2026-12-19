@@ -4,7 +4,7 @@
 
 Each stream stores entries with a single `measurement` field containing a JSON object. All streams are capped at ~86 400 entries (≈ 24 h of 1 Hz data) via `XADD ... MAXLEN ~`. Each is written by the module of the same name under `jobs/`.
 
-This table is the contract clients code against. A stream that cannot be measured still publishes, with the defaults shown, so a client can tell "nothing there" from "service down" by the age of the newest entry; `location` is the one exception, below.
+This table is the contract clients code against. A stream that cannot be measured still publishes, with the defaults shown, so a client can tell "nothing there" from "service down" by the age of the newest entry; `location` and `portfolio` are the two exceptions, below.
 
 | Stream         | Frequency               | Payload keys                                                                                                       |
 | -------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -16,6 +16,7 @@ This table is the contract clients code against. A stream that cannot be measure
 | `vpn`          | 10 s                    | `connected: bool`, `country: str`, `city: str`                                                                     |
 | `updates`      | hourly (+ pacman hook)  | `outstanding_updates: int`                                                                                         |
 | `claude_usage` | 30 s (endpoint every 5 min) | `available: bool`; when false only `reason: str` (`no_config`, `no_cache`, `bad_response`, `other_account`, `token_rejected`). When true: `limits: [{ kind, percent, severity, resets_at, resets_in, … }]`, `five_hour` and `seven_day` windows (`utilization`, `resets_at`, `resets_in`), `extra_usage`, `fetched_at: str`, `age: int` (seconds), `stale: bool` |
+| `portfolio`    | 5 min                   | `available: bool`; when false only `reason: str` (`not_installed`, `login_required`, `keyring_unavailable`, `no_portfolio_selected`, `bad_response`, `error`). When true: `total: float`, `securities: float\|null`, `crypto: float\|null` (euros), `valued_at: str\|null` (UTC, the broker's valuation time), `returns: { <timeframe>: float\|null }` (absolute return in euros; timeframes as the broker names them, lower-cased: `one_day`, `one_week`, `year_to_date`, `max`, …) |
 | `location`     | hourly at xx:30         | `latitude: float`, `longitude: float`, `ip_address: str`, `timezone: str`, `sunrise: str`, `sunset: str`, `vpn: bool` (a VPN tunnel was up during the lookup, so the position is the exit server's) |
 
 ### Battery detail without root
@@ -31,6 +32,16 @@ The endpoint is undocumented, so the live source is allowed to fail. A refused t
 A refused token is the one failure a person has to mend. While the credentials file still holds it and no reading is current, the payload is `available: false` with `token_rejected`, where every other failure of the live source leaves a `stale` reading. The other reasons mend themselves, `other_account` included: the next answer of the endpoint is for the login the token belongs to, and replaces the figures of the previous one.
 
 The token is only read, never refreshed. OAuth refresh rotates the refresh token, so refreshing here would sign Claude Code out. A token within a minute of expiry is left for Claude Code to refresh while it runs; with no Claude Code session open, readings fall back to the cache and turn stale. Nothing is written to Claude Code's files, and only usage figures are published: neither the token nor the account details stored beside the cache leave the module.
+
+### Where `portfolio` comes from
+
+`jobs/portfolio.py` runs `sc broker overview --include-year-to-date --json`, the official [Scalable CLI](https://github.com/ScalableCapital/scalable-cli), and publishes the valuation and the returns it answers with. `sc` reports an absolute return per timeframe and no percentage, so neither does the stream. Only that one command is ever run, and it only reads; the account and portfolio ids in its answer are not published.
+
+The stream is the record of the portfolio. Every entry with `available: true` is one fresh answer, and nothing else is written as one: a failure that mends itself — no network, a timeout, a rate limit — publishes nothing and leaves the last reading standing, so a client takes the age of the newest entry as the age of the figure. At one entry every five minutes the stream cap holds about 300 days, and valkey's snapshots carry it across restarts. A consumer that wants more than that copies entries out before they are trimmed.
+
+A failure somebody has to mend is published, and logged once when it starts. `login_required` is the regular one. `sc login` is a device-code flow completed in a browser, and the session it creates ends seven days later at the latest, whatever happens in between; it also ends after 24 hours without a request, which sampling every five minutes rules out while the machine is on. `no_portfolio_selected` means the account has several broker portfolios and `sc broker context select` has not picked one. `error` is an error code of `sc` this service has no reason for; the journal has the code and `sc`'s message.
+
+Scalable publishes no rate limits. `sc` does not retry a rate-limited request, so the job waits for as long as the answer says, or 15 minutes where it does not say.
 
 ### Why `broadcast` and not `stream`
 

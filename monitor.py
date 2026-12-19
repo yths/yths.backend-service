@@ -19,7 +19,18 @@ import gi.repository.GLib
 import redis
 import schedule
 
-from jobs import audio, backlight, bluetooth, broadcast, claude_usage, location, power_supply, updates, vpn
+from jobs import (
+    audio,
+    backlight,
+    bluetooth,
+    broadcast,
+    claude_usage,
+    location,
+    portfolio,
+    power_supply,
+    updates,
+    vpn,
+)
 
 logger = logging.getLogger("monitor")
 
@@ -91,6 +102,7 @@ def schedule_jobs(r: redis.Redis, credentials: dict[str, str]) -> None:
     schedule.every().second.do(run_threaded, broadcast.run, r=r, password=credentials.get("OBS_PASSWORD") or None)
     schedule.every(10).seconds.do(run_threaded, vpn.run, r=r)
     schedule.every(30).seconds.do(run_threaded, claude_usage.run, r=r)
+    schedule.every(5).minutes.do(run_threaded, portfolio.run, r=r)
     schedule.every().hour.do(run_threaded, updates.run, r=r)
     schedule.every().hour.at(":30").do(run_threaded, location.run, r=r, token=credentials.get("IPINFO_TOKEN"))
 

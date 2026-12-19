@@ -36,3 +36,5 @@ development = [
 #   tlp           the power profile in `power_supply`
 #   nordvpn-bin   country and city in `vpn` (AUR)
 #   obs-studio    `broadcast`, with its WebSocket server enabled
+#   sc            `portfolio`: the Scalable CLI, a release binary and a login that no
+#                 package provides; docs/install.md, step 7
