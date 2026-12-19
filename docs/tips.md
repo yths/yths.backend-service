@@ -85,8 +85,8 @@ Write the client so that it survives what the service does:
 
 - Expect `None`: a stream does not exist until its job has run once.
 - Treat a measurement several times older than its stream's frequency as no measurement.
-  For `location` and `portfolio`, which publish only when there is something to say, read
-  their job's `age` in `health` instead.
+  For `location`, `portfolio` and `withings`, which publish only when there is something to
+  say, read their job's `age` in `health` instead.
 - Ignore keys you do not know, and check `available` first on the streams that have it.
 
 The qtile bar's reader, `configuration/qtile/shared/stream.py` in
@@ -127,6 +127,18 @@ python3 backfill_portfolio.py --remove    # take it out again
 ```
 
 It rewrites the stream in one transaction while the service runs, and leaves every entry the service wrote as it is. Run it once; run it again after a stream was reset. [notes.md](notes.md#where-portfolio-comes-from) says what the entries it adds hold and how to tell them from the others.
+
+## Give the Withings Stream Its Past
+
+The `withings` stream starts with the account as it stood when the service first read it; Withings keeps every measurement before that. With `withings_login.py` run:
+
+```bash
+python3 backfill_withings.py --dry-run   # what would change
+python3 backfill_withings.py             # put the past in
+python3 backfill_withings.py --remove    # take it out again
+```
+
+It works as the portfolio's does, and adds an entry for each past measurement at the time it was taken. Run it once; run it again after a stream was reset. [notes.md](notes.md#where-withings-comes-from) says what the entries hold.
 
 ## Reset a Stream Without Restarting
 

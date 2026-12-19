@@ -108,6 +108,20 @@ STAGED: dict[str, tuple[int, float, dict[str, Any]]] = {
     ),
     "updates": (3600, 2400, {"outstanding_updates": 3}),
     "vpn": (10, 6, {"connected": True, "country": "Germany", "city": "Frankfurt"}),
+    # Written when a measurement arrives, so the newest entry is as old as the last weigh-in.
+    "withings": (
+        DAY,
+        5 * 3600,
+        {
+            "available": True,
+            "measured_at": _at(hours=-5, minutes=-3),
+            "metrics": {
+                "fat_ratio": {"value": 21.4, "measured_at": _at(hours=-5, minutes=-3)},
+                "systolic": {"value": 118.0, "measured_at": _at(days=-2)},
+                "weight": {"value": 70.25, "measured_at": _at(hours=-5, minutes=-3)},
+            },
+        },
+    ),
 }
 
 

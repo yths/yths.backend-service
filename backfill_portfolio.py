@@ -5,13 +5,11 @@
 remembers further back: ``sc broker chart --timeframe max --json`` answers with one point a
 day since the portfolio was opened, each the valuation and the absolute return up to then.
 This puts those days into the stream, each at the time the broker valued it, before the
-oldest entry the service wrote itself.
+first reading the service wrote itself.
 
-A stream takes entries in the order of their ids and no other, so older ones cannot be
-added to one that exists: the stream is deleted and written again, the past first and then
-every entry it held, each with the id and the fields it had. That happens in one
-transaction, which starts over if the service writes an entry in the meantime, so no reader
-sees a stream without its newest entry and nothing the service wrote is lost.
+An existing stream takes no older entries, so it is written again in one transaction with
+the past in front and every entry of the service as it was: ``stream_rebuild.py`` does
+that, and says how.
 
 An entry put here says so, with ``backfilled: true``: it is the broker's later account of
 that day and not an answer given on it. Running this again replaces those entries with the
@@ -25,16 +23,14 @@ them out.
 import argparse
 import datetime
 import json
-import math
-import os
 import subprocess
 import sys
 from typing import Any
 
 import redis
-import redis.client
 import redis.exceptions
 
+import stream_rebuild
 import subprocess_safe
 from jobs import portfolio
 
@@ -44,9 +40,6 @@ STREAM = "portfolio"
 COMMAND = ("broker", "chart", "--timeframe", "max", "--json")
 #: One answer is up to three requests, as for the overview.
 TIMEOUT = 30
-
-#: A stream's entry as redis-py hands it over, and as it is written back: id and fields.
-Entry = tuple[bytes, dict[bytes, bytes]]
 
 
 def ask() -> Any:
@@ -107,73 +100,10 @@ def history(envelope: Any) -> dict[int, dict[str, Any]]:
     return days
 
 
-def is_backfilled(fields: dict[bytes, bytes]) -> bool:
-    """Whether an entry was put into the stream by this script, and not written by the service."""
-    try:
-        measurement = json.loads(fields[b"measurement"])
-    except (KeyError, ValueError):
-        return False
-    return isinstance(measurement, dict) and measurement.get("backfilled") is True
-
-
-def _milliseconds(entry_id: bytes) -> int:
-    return int(entry_id.partition(b"-")[0])
-
-
-def rebuilt(existing: list[Entry], days: dict[int, dict[str, Any]]) -> list[Entry]:
-    """The stream as it is to be: the past, then everything the service wrote, untouched.
-
-    Entries this script put in earlier are dropped, so that running it again replaces them.
-    Only days before the service's oldest entry are put in: from there on the stream holds
-    what the broker answered at the time, and a later account of the same hours must not
-    be laid over it.
-    """
-    recorded = [entry for entry in existing if not is_backfilled(entry[1])]
-    oldest = _milliseconds(recorded[0][0]) if recorded else math.inf
-    past: list[Entry] = [
-        (f"{written}-0".encode(), {b"measurement": json.dumps(days[written]).encode()})
-        for written in sorted(days)
-        if written < oldest
-    ]
-    return past + recorded
-
-
 def rebuild(r: redis.Redis, days: dict[int, dict[str, Any]], *, dry_run: bool = False) -> tuple[int, int, int]:
     """Write the stream again with ``days`` in it; returns how many entries were kept, put
-    in and taken out.
-
-    One transaction. It watches the stream, and starts over from reading it if the service
-    writes an entry before the transaction runs.
-    """
-    counts = (0, 0, 0)
-
-    def write(pipe: redis.client.Pipeline) -> None:
-        nonlocal counts
-        existing: list[Entry] = pipe.xrange(STREAM)
-        entries = rebuilt(existing, days)
-        kept = sum(1 for entry in existing if not is_backfilled(entry[1]))
-        counts = (kept, len(entries) - kept, len(existing) - kept)
-        if dry_run:
-            return
-        pipe.multi()
-        pipe.delete(STREAM)
-        for entry_id, fields in entries:
-            # No cap here: the service trims at its next write, to the cap it is configured with.
-            pipe.xadd(STREAM, fields, id=entry_id)
-
-    r.transaction(write, STREAM)
-    return counts
-
-
-def connect() -> redis.Redis:
-    """Redis as the service reaches it, with time to hand over a stream of months."""
-    return redis.Redis(
-        host=os.environ.get("BACKEND_REDIS_HOST", "localhost"),
-        port=int(os.environ.get("BACKEND_REDIS_PORT", "6379")),
-        db=int(os.environ.get("BACKEND_REDIS_DB", "1")),
-        socket_timeout=60,
-        socket_connect_timeout=2,
-    )
+    in and taken out."""
+    return stream_rebuild.rebuild(r, STREAM, days, dry_run=dry_run)
 
 
 def main() -> int:
@@ -192,14 +122,13 @@ def main() -> int:
             return 1
 
     try:
-        kept, added, removed = rebuild(connect(), days, dry_run=arguments.dry_run)
+        counts = rebuild(stream_rebuild.connect(), days, dry_run=arguments.dry_run)
     except redis.exceptions.RedisError as error:
         print(f"cannot rebuild the stream, it is as it was: {error}", file=sys.stderr)
         return 1
 
-    would = "would be " if arguments.dry_run else ""
-    print(f"{kept} entries of the service {would}kept, {removed} backfilled {would}taken out, {added} {would}put in")
-    if days and not added:
+    print(stream_rebuild.report(counts, dry_run=arguments.dry_run))
+    if days and not counts[1]:
         print("the broker's history does not reach further back than the stream does")
     return 0
 

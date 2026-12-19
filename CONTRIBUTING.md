@@ -49,7 +49,9 @@ an inline `# noqa`.
 | `jobs/` | one module per Redis stream, named after it, each exposing `run` |
 | `subprocess_safe.py`, `update_count.py`, `pacman_post_transaction.py` | the pacman hook and what it imports |
 | `redis_debug.py` | a live terminal viewer for the streams |
-| `backfill_portfolio.py` | run by hand, once: puts the portfolio's past into its stream |
+| `backfill_portfolio.py`, `backfill_withings.py` | run by hand, once: put the past of a stream into it |
+| `stream_rebuild.py` | what the backfill scripts share: writing a stream again with a past in it |
+| `withings_login.py` | run by hand, once: signs the service in to a Withings account |
 | `capture_preview.py`, `docs/preview/` | the README's picture and what draws it |
 | `install.sh`, `setup.toml`, `backend.service`, `redis-updates.hook` | installation |
 

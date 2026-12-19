@@ -4,7 +4,7 @@
 
 Each stream stores entries with a single `measurement` field containing a JSON object. Each stream is capped via `XADD ... MAXLEN ~`, at ~86 400 entries (≈ 24 h of 1 Hz data) unless [configured otherwise](install.md#configuration); `health` keeps 8 640, a day of it. Each is written by the module of the same name under `jobs/`.
 
-This table is the contract clients code against. A stream that cannot be measured still publishes, with the defaults shown, so a client can tell "nothing there" from "service down" by the age of the newest entry; `location` and `portfolio` are the two exceptions, below, and `health` says whether their jobs still run.
+This table is the contract clients code against. A stream that cannot be measured still publishes, with the defaults shown, so a client can tell "nothing there" from "service down" by the age of the newest entry; `location`, `portfolio` and `withings` are the three exceptions, below, and `health` says whether their jobs still run.
 
 | Stream         | Frequency               | Payload keys                                                                                                       |
 | -------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -17,6 +17,7 @@ This table is the contract clients code against. A stream that cannot be measure
 | `updates`      | hourly (+ pacman hook)  | `outstanding_updates: int\|null` (`null`: not known, because the distribution's package manager is none of pacman, apt and dnf, or could not be run) |
 | `claude_usage` | 30 s (endpoint every 5 min) | `available: bool`; when false only `reason: str` (`no_config`, `no_cache`, `bad_response`, `other_account`, `token_rejected`). When true: `limits: [{ kind, percent, severity, resets_at, resets_in, … }]`, `five_hour` and `seven_day` windows (`utilization`, `resets_at`, `resets_in`), `extra_usage`, `fetched_at: str`, `age: int` (seconds), `stale: bool` |
 | `portfolio`    | 5 min                   | `available: bool`; when false only `reason: str` (`not_installed`, `login_required`, `keyring_unavailable`, `no_portfolio_selected`, `bad_response`, `error`). When true: `total: float`, `securities: float\|null`, `crypto: float\|null` (euros), `valued_at: str\|null` (UTC, the broker's valuation time), `returns: { <timeframe>: float\|null }` (absolute return in euros; timeframes as the broker names them, lower-cased: `intraday`, `two_days`, `one_week`, `one_month`, `three_months`, `six_months`, `year_to_date`, `one_year`, `max`); `backfilled: true` on an entry put in afterwards from the broker's history, absent otherwise |
+| `withings`     | on a new measurement (asked every 10 min) | `available: bool`; when false only `reason: str` (`not_configured`, `login_required`, `bad_response`, `error`). When true: `measured_at: str\|null` (UTC, the newest measurement), `metrics: { <metric>: { value: float, measured_at: str } }`, the newest value of every metric the account has, each with the time it was measured; `backfilled: true` on an entry put in afterwards from the account's history, absent otherwise |
 | `health`       | 10 s                    | `jobs: { <job>: { interval: int (seconds between runs), last_success: str\|null (UTC), age: int (seconds since the last success, or since the service started while there is none) } }`; a job is named after its stream, and `power_supply.refresh_tlp` is the one that is not a stream |
 | `location`     | on a network change, else hourly | `latitude: float`, `longitude: float`, `ip_address: str`, `timezone: str`, `sunrise: str`, `sunset: str`, `vpn: bool` (a VPN tunnel was up during the lookup, so the position is the exit server's) |
 
@@ -42,11 +43,37 @@ The stream is the record of the portfolio. Every entry with `available: true` an
 
 The record starts on the day the service first ran. `backfill_portfolio.py` puts the days before that in, from `sc broker chart --timeframe max --json`: one entry a day since the portfolio was opened, each at the time the broker valued it. Such an entry carries `backfilled: true`, because it is the broker's later account of the day and not an answer given on it, and it holds less: `total`, and `max` as the only return, the return up to that day; `securities` and `crypto` are `null`. The two accounts do not agree to the cent — for the same close the chart's valuation was about 0.03 % above the overview's total — so the value takes a small step where the past meets the record. What was paid in, the total less the `max` return, is the same in both.
 
-A stream takes entries in the order of their ids only, so the script deletes the stream and writes it again, the past first and then every entry the service wrote, each with its id and fields. That is one transaction, which starts over if the service writes in the meantime. Only days before the service's oldest entry are put in, and running it again replaces what it put in before. A client that has read the stream up to its newest id sees none of this until it reads from the start again.
+A stream takes entries in the order of their ids only, so the script deletes the stream and writes it again, the past first and then every entry the service wrote, each with its id and fields. That is one transaction, which starts over if the service writes in the meantime. Only days before the service's first reading are put in, and running it again replaces what it put in before. A client that has read the stream up to its newest id sees none of this until it reads from the start again.
 
 A failure somebody has to mend is published, and logged once when it starts. `login_required` is the regular one. `sc login` is a device-code flow completed in a browser, and the session it creates ends seven days later at the latest, whatever happens in between; it also ends after 24 hours without a request, which sampling every five minutes rules out while the machine is on. `no_portfolio_selected` means the account has several broker portfolios and `sc broker context select` has not picked one. `error` is an error code of `sc` this service has no reason for; the journal has the code and `sc`'s message.
 
 Scalable publishes no rate limits. `sc` does not retry a rate-limited request, so the job waits for as long as the answer says, or 15 minutes where it does not say.
+
+### Where `withings` comes from
+
+`jobs/withings.py` asks `Measure - Getmeas` of the [Withings public API](https://developer.withings.com/) for the measure groups stored since its last answer: one group per weigh-in, per blood pressure reading. It reads with the scope `user.metrics`, which is measurements and nothing else. Steps and sleep are other endpoints under other scopes, and are not recorded. A group a shared device could not attribute to its user is left out, and so is a goal. The user id and the device ids in an answer are not published.
+
+An entry is the state and not the event. `metrics` holds the newest value of every metric the account has, each with its own `measured_at`, so the newest entry alone says both the weight and the blood pressure although they were taken on different days. An entry is written when a measurement changes that state, which makes the stream the record of every measurement as well. An entry's id is when the service learned of the measurement, which is after the device synchronised and up to ten minutes more; `measured_at` is when it was taken. A measurement that arrives late, older than the one known for its metric, gets no entry.
+
+| Metric | Unit |
+| --- | --- |
+| `weight`, `fat_mass`, `fat_free_mass`, `muscle_mass`, `bone_mass`, `hydration`, `extracellular_water`, `intracellular_water` | kg |
+| `fat_ratio`, `spo2` | % |
+| `height` | m |
+| `systolic`, `diastolic` | mmHg |
+| `heart_rate` | bpm |
+| `temperature`, `body_temperature`, `skin_temperature` | °C |
+| `pulse_wave_velocity` | m/s |
+
+`METRICS` in the module names the rest of what Withings documents, in the unit Withings gives it. A type added since is published as `type_<number>`. A body scan measures fat, fat-free and muscle mass per limb as well, and those are named for the part: `muscle_mass_left_arm`.
+
+The job asks every ten minutes, one request each time, which is as often as Withings wants an account asked. A failure that mends itself — no network, a rate limit — publishes nothing.
+
+The login is the service's own. `withings_login.py` signs in once, in a browser, through the OAuth 2 authorization-code flow of an application registered with Withings, and stores an access token of three hours and a refresh token of a year in `~/.local/state/yths.backend-service/withings.json`, readable by its owner alone. A refresh replaces both tokens, so the job rewrites that file every three hours, and the login lasts for as long as the service runs once a year. The job and the two scripts take a lock on the file before they refresh: two refreshes of one token would leave one process with a token that no longer works.
+
+`not_configured` means `~/.config/credentials.json` lacks the application's id or secret. `login_required` means there are no tokens yet, or Withings refused them: access was withdrawn in the account, or the machine was off for a year. A refused refresh token is tried again once an hour, because Withings does not say which refusal is final. `error` is a status of the API this service has no reason for; the journal has the number.
+
+The first sample on a new stream is one entry, the state after everything the account ever measured. `backfill_withings.py` puts the history in front of it: an entry for each past moment that changed the state, at the time it was measured, with `backfilled: true`. The stream is rewritten as [`portfolio`](#where-portfolio-comes-from) is, in one transaction, around every entry the service wrote.
 
 ### Why `broadcast` and not `stream`
 

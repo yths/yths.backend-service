@@ -2,8 +2,8 @@
 
 A small daemon that samples the state of a Linux desktop — audio, Bluetooth batteries,
 power supply and TLP, VPN, OBS broadcasting, outstanding package updates, geolocation with
-sunrise and sunset, Claude plan usage, and the value of a Scalable Capital portfolio — and
-publishes each as a Redis stream. It holds no presentation logic: status bars and dashboards
+sunrise and sunset, Claude plan usage, the value of a Scalable Capital portfolio, and the
+measurements of a Withings account — and publishes each as a Redis stream. It holds no presentation logic: status bars and dashboards
 read whichever streams they want and draw them in their own style. The qtile bar in
 [yths.dot-files](https://github.com/yths/yths.dot-files) is its main client.
 

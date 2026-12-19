@@ -32,6 +32,7 @@ from jobs import (
     power_supply,
     updates,
     vpn,
+    withings,
 )
 
 logger = logging.getLogger("monitor")
@@ -124,6 +125,14 @@ def schedule_jobs(r: redis.Redis, credentials: dict[str, str]) -> None:
     every(schedule.every(30).seconds, claude_usage.run, r=r)
     every(schedule.every(5).minutes, portfolio.run, r=r)
     every(schedule.every().hour, updates.run, r=r)
+    # As often as Withings wants an account asked, and no oftener: one request a run.
+    every(
+        schedule.every(10).minutes,
+        withings.run,
+        r=r,
+        client_id=credentials.get("WITHINGS_CLIENT_ID"),
+        client_secret=credentials.get("WITHINGS_CLIENT_SECRET"),
+    )
     every(schedule.every(10).seconds, health.run, r=r)
 
 

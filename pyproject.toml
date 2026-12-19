@@ -53,6 +53,9 @@ known-first-party = [
     "redis_debug",
     "capture_preview",
     "backfill_portfolio",
+    "backfill_withings",
+    "stream_rebuild",
+    "withings_login",
     "pacman_post_transaction",
 ]
 

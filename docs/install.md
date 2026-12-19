@@ -5,7 +5,7 @@ hand, on another distribution, or to see what the script does.
 
 The service polls system state and a few external APIs and writes the results to Redis.
 Treat `~/.config/credentials.json` as sensitive: it holds an API token and, optionally, the
-OBS WebSocket password.
+OBS WebSocket password and the secret of a Withings application.
 
 ## 1. Clone
 
@@ -58,6 +58,7 @@ Then edit `~/.config/credentials.json`:
 |---|---|---|
 | `IPINFO_TOKEN` | for `location` | Token from [ipinfo.io](https://ipinfo.io); without it the `location` stream stays empty |
 | `OBS_PASSWORD` | no | OBS WebSocket password; leave empty to connect without authentication |
+| `WITHINGS_CLIENT_ID`, `WITHINGS_CLIENT_SECRET` | for `withings` | The application registered in [step 8](#8-sign-in-to-withings-optional); without them the `withings` stream says `not_configured` |
 
 The service reads the file once at start. Restart it after an edit:
 
@@ -136,6 +137,49 @@ five minutes later, picks the new session up without a restart.
 unit. Where there is no keyring the stream says `keyring_unavailable`: set
 `session_backend = "file"` under `[auth]` in `~/.config/scalable-cli/config.toml` and sign in
 again.
+
+## 8. Sign In to Withings (optional)
+
+The `withings` stream reads the measurements of a Withings account — weight, body
+composition, blood pressure — through the
+[Withings public API](https://developer.withings.com/). Without it the stream says
+`not_configured` and everything else works.
+
+Register an application at the
+[Withings developer dashboard](https://developer.withings.com/dashboard/), in the `dev`
+environment, with this callback URL:
+
+```text
+http://localhost:8642/
+```
+
+Put the client id and the secret the dashboard shows into `~/.config/credentials.json`, as
+`WITHINGS_CLIENT_ID` and `WITHINGS_CLIENT_SECRET`. Then sign in, in a browser on this
+machine, and restart the service so that it reads the credentials:
+
+```bash
+python3 withings_login.py
+systemctl --user restart backend
+```
+
+The script opens the page on which you agree, waits on the callback address for the answer
+and stores the tokens in `~/.local/state/yths.backend-service/withings.json`. Treat that
+file as sensitive: it is read access to the account's measurements.
+
+Where the callback has to be on another host, register that address instead and pass it.
+The script then asks for the address the browser ends up at, which holds a code that is good
+for 30 seconds:
+
+```bash
+python3 withings_login.py --redirect-uri https://example.org/callback
+```
+
+The service renews the login itself. Should the stream say `login_required`, run
+`withings_login.py` again; the next sample, at most ten minutes later, picks the new login
+up without a restart.
+
+The stream starts with the account as it stands. To put the measurements of the years
+before in, see [tips.md](tips.md#give-the-withings-stream-its-past).
 
 ## Configuration
 
