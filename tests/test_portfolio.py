@@ -35,7 +35,7 @@ def overview(**valuation: Any) -> dict[str, Any]:
                     "inventory_timestamp_utc": "2026-03-10T18:00:00Z",
                 },
                 "performance": [
-                    {"timeframe": "ONE_DAY", "simpleAbsoluteReturn": -3.5},
+                    {"timeframe": "INTRADAY", "simpleAbsoluteReturn": -3.5},
                     {"timeframe": "YEAR_TO_DATE", "simpleAbsoluteReturn": 120},
                 ],
             },
@@ -62,7 +62,7 @@ def test_an_overview_becomes_a_reading() -> None:
         "securities": 1200.0,
         "crypto": 34.56,
         "valued_at": "2026-03-10T19:25:29Z",
-        "returns": {"one_day": -3.5, "year_to_date": 120.0},
+        "returns": {"intraday": -3.5, "year_to_date": 120.0},
     }
 
 
