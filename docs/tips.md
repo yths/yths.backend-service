@@ -39,6 +39,58 @@ A refused connection is logged once, when it starts; tail the journal to see it:
 journalctl --user -u backend -f
 ```
 
+## Read a Stream from Your Own Client
+
+Any Redis client in any language can read the streams; nothing here is specific to qtile.
+The newest entry of a stream is its current state, and its `measurement` field is the JSON
+object [notes.md](notes.md#redis-stream-schemas) lists for it. From a shell:
+
+```bash
+redis-cli -n 1 XREVRANGE vpn + - COUNT 1
+```
+
+From Python, with the age of the entry, which is the only sign that a job or the service has
+stopped — an entry's id starts with the millisecond it was written at:
+
+```python
+import json
+import time
+
+import redis
+
+r = redis.Redis(db=1)
+
+
+def newest(stream):
+    """The newest measurement of ``stream`` and its age in seconds, or ``None``."""
+    entries = r.xrevrange(stream, count=1)
+    if not entries:
+        return None
+    entry_id, fields = entries[0]
+    age = time.time() - int(entry_id.split(b"-")[0]) / 1000
+    return json.loads(fields[b"measurement"]), age
+```
+
+To be told of each new entry instead of asking, block on the stream. `$` means "from now":
+
+```python
+seen = "$"
+while True:
+    for _stream, entries in r.xread({"audio": seen}, block=5000):
+        for seen, fields in entries:
+            print(json.loads(fields[b"measurement"]))
+```
+
+Write the client so that it survives what the service does:
+
+- Expect `None`: a stream does not exist until its job has run once.
+- Treat a measurement several times older than its stream's frequency as no measurement.
+- Ignore keys you do not know, and check `available` first on the streams that have it.
+
+The qtile bar's reader, `configuration/qtile/shared/stream.py` in
+[yths.dot-files](https://github.com/yths/yths.dot-files), is the same few lines with every
+failure caught, for a client that must never raise.
+
 ## Run One Job by Hand
 
 Every job is a `run` function that takes a Redis client, so one can be run once, in the

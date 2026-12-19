@@ -26,8 +26,3 @@ Open work only. An item is deleted when it is done; the commit that closes it sa
 - [ ] `update_count` treats every distribution other than Ubuntu as Arch
     - (2026-11-15) on Fedora or Debian both Arch commands are missing, which now counts as 0
       rather than failing, so `updates` reads 0 there instead of the real count.
-
-## Documentation
-
-- [ ] Add representative screenshots or dashboard examples to `README.md`
-- [ ] Document a minimal consumer recipe for clients other than qtile

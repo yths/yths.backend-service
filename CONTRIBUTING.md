@@ -49,6 +49,7 @@ an inline `# noqa`.
 | `jobs/` | one module per Redis stream, named after it, each exposing `run` |
 | `subprocess_safe.py`, `update_count.py`, `pacman_post_transaction.py` | the pacman hook and what it imports |
 | `redis_debug.py` | a live terminal viewer for the streams |
+| `capture_preview.py`, `docs/preview/` | the README's picture and what draws it |
 | `install.sh`, `setup.toml`, `backend.service`, `redis-updates.hook` | installation |
 
 The three hook modules stay at the repository root and import each other by bare name,
@@ -65,6 +66,8 @@ because `install.sh` — and `bootstrap.sh` in yths.dot-files — copy them flat
    is the contract clients code against.
 4. Add the packages it needs to [setup.toml](setup.toml), or to its optional list if the
    stream degrades without them.
+5. Stage an entry for it in `capture_preview.py`, with invented values, and run that script:
+   the README pictures every stream, and a test fails while one is missing.
 
 Renaming a stream or a payload key breaks every client that reads it. Clients deploy
 separately, so a rename lands on the client side first, with a fallback to the old name,

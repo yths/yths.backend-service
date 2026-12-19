@@ -31,6 +31,11 @@ what the project is, shows the install command, names the non-obvious dependenci
 to the rest. It does not echo the directory tree, list the streams, or explain anything that
 belongs in a document below.
 
+Its one picture, `docs/preview/streams.svg`, is drawn by `capture_preview.py`: the real
+viewer over staged entries, never a capture of a desktop, whose streams hold its location
+and its owner's money. The file is tracked because GitHub has to serve it, and nothing else
+belongs in the directory.
+
 ## `docs/` Genres
 
 | File | Genre | Voice |

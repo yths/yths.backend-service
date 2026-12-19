@@ -67,4 +67,4 @@ Missing credentials, or a `credentials.json` that does not parse, disable the jo
 
 ## Relation to Clients
 
-Streams are theme-agnostic and contain no presentation logic. Clients (e.g. qtile widgets in [yths.dot-files](https://github.com/yths/yths.dot-files)) read whichever streams they want and apply their own theme to the rendered output; there, each widget module is named after the stream it reads, as each job module is here. The 1 Hz streams are designed for live status indicators.
+Streams are theme-agnostic and contain no presentation logic. Clients (e.g. qtile widgets in [yths.dot-files](https://github.com/yths/yths.dot-files)) read whichever streams they want and apply their own theme to the rendered output; there, each widget module is named after the stream it reads, as each job module is here. The 1 Hz streams are designed for live status indicators. [tips.md](tips.md#read-a-stream-from-your-own-client) has the few lines a client in any other program needs.

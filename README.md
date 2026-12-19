@@ -7,6 +7,12 @@ publishes each as a Redis stream. It holds no presentation logic: status bars an
 read whichever streams they want and draw them in their own style. The qtile bar in
 [yths.dot-files](https://github.com/yths/yths.dot-files) is its main client.
 
+![The stream viewer: one row per stream with its size, its age and its newest measurement](docs/preview/streams.svg)
+
+Every stream, as the bundled viewer `redis_debug.py` lists them — here over staged values.
+What a client draws from them is pictured in
+[yths.dot-files](https://github.com/yths/yths.dot-files#readme), whose bar reads most of them.
+
 ## Install
 
 ```bash

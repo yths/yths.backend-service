@@ -45,7 +45,15 @@ ignore = [
 [tool.ruff.lint.isort]
 # Repository-root modules are imported by bare name, so ruff cannot tell them from
 # third-party packages without being told.
-known-first-party = ["jobs", "monitor", "subprocess_safe", "update_count", "redis_debug", "pacman_post_transaction"]
+known-first-party = [
+    "jobs",
+    "monitor",
+    "subprocess_safe",
+    "update_count",
+    "redis_debug",
+    "capture_preview",
+    "pacman_post_transaction",
+]
 
 [tool.ruff.lint.per-file-ignores]
 # The scheduler has to outlive a failure it cannot enumerate: a job is arbitrary code against
