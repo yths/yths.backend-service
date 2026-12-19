@@ -72,3 +72,15 @@ def test_primary_user_skips_system_uids_below_1000() -> None:
     with patch("pacman_post_transaction.pwd.getpwall", return_value=fake):
         u = pacman_post_transaction._primary_user()
     assert u.pw_name == "real"
+
+
+# A cap copied into the hook trimmed `updates` back to it after every pacman transaction,
+# whatever the service was configured to keep.
+def test_the_hook_does_not_trim_the_stream() -> None:
+    with (
+        patch("pacman_post_transaction.os.geteuid", return_value=1000),
+        patch("pacman_post_transaction.update_count.count_outstanding_updates", return_value=4),
+        patch("pacman_post_transaction.redis.Redis") as client,
+    ):
+        pacman_post_transaction.main()
+    client.return_value.xadd.assert_called_once_with("updates", {"measurement": '{"outstanding_updates": 4}'})

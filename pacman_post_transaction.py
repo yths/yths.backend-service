@@ -29,8 +29,6 @@ HOST = os.environ.get("BACKEND_REDIS_HOST", "localhost")
 PORT = int(os.environ.get("BACKEND_REDIS_PORT", "6379"))
 DB = int(os.environ.get("BACKEND_REDIS_DB", "1"))
 
-STREAM_MAXLEN = 86400
-
 
 def _primary_user() -> pwd.struct_passwd | None:
     """Lowest-UID regular user with a real login shell, or None."""
@@ -66,11 +64,9 @@ def main() -> None:
             host=HOST, port=PORT, db=DB,
             socket_timeout=5, socket_connect_timeout=2,
         )
-        r.xadd(
-            "updates",
-            {"measurement": json.dumps({"outstanding_updates": outstanding})},
-            maxlen=STREAM_MAXLEN, approximate=True,
-        )
+        # Not trimmed here: the service trims the stream to its configured cap with its own
+        # hourly entry, and a cap copied into this file would undo a larger one.
+        r.xadd("updates", {"measurement": json.dumps({"outstanding_updates": outstanding})})
     except redis.exceptions.RedisError:
         logger.exception("redis write failed")
 

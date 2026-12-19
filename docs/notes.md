@@ -2,9 +2,9 @@
 
 ## Redis Stream Schemas
 
-Each stream stores entries with a single `measurement` field containing a JSON object. All streams are capped at ~86 400 entries (≈ 24 h of 1 Hz data) via `XADD ... MAXLEN ~`. Each is written by the module of the same name under `jobs/`.
+Each stream stores entries with a single `measurement` field containing a JSON object. Each stream is capped via `XADD ... MAXLEN ~`, at ~86 400 entries (≈ 24 h of 1 Hz data) unless [configured otherwise](install.md#configuration); `health` keeps 8 640, a day of it. Each is written by the module of the same name under `jobs/`.
 
-This table is the contract clients code against. A stream that cannot be measured still publishes, with the defaults shown, so a client can tell "nothing there" from "service down" by the age of the newest entry; `location` and `portfolio` are the two exceptions, below.
+This table is the contract clients code against. A stream that cannot be measured still publishes, with the defaults shown, so a client can tell "nothing there" from "service down" by the age of the newest entry; `location` and `portfolio` are the two exceptions, below, and `health` says whether their jobs still run.
 
 | Stream         | Frequency               | Payload keys                                                                                                       |
 | -------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -17,7 +17,8 @@ This table is the contract clients code against. A stream that cannot be measure
 | `updates`      | hourly (+ pacman hook)  | `outstanding_updates: int`                                                                                         |
 | `claude_usage` | 30 s (endpoint every 5 min) | `available: bool`; when false only `reason: str` (`no_config`, `no_cache`, `bad_response`, `other_account`, `token_rejected`). When true: `limits: [{ kind, percent, severity, resets_at, resets_in, … }]`, `five_hour` and `seven_day` windows (`utilization`, `resets_at`, `resets_in`), `extra_usage`, `fetched_at: str`, `age: int` (seconds), `stale: bool` |
 | `portfolio`    | 5 min                   | `available: bool`; when false only `reason: str` (`not_installed`, `login_required`, `keyring_unavailable`, `no_portfolio_selected`, `bad_response`, `error`). When true: `total: float`, `securities: float\|null`, `crypto: float\|null` (euros), `valued_at: str\|null` (UTC, the broker's valuation time), `returns: { <timeframe>: float\|null }` (absolute return in euros; timeframes as the broker names them, lower-cased: `intraday`, `two_days`, `one_week`, `one_month`, `three_months`, `six_months`, `year_to_date`, `one_year`, `max`) |
-| `location`     | hourly at xx:30         | `latitude: float`, `longitude: float`, `ip_address: str`, `timezone: str`, `sunrise: str`, `sunset: str`, `vpn: bool` (a VPN tunnel was up during the lookup, so the position is the exit server's) |
+| `health`       | 10 s                    | `jobs: { <job>: { interval: int (seconds between runs), last_success: str\|null (UTC), age: int (seconds since the last success, or since the service started while there is none) } }`; a job is named after its stream, and `power_supply.refresh_tlp` is the one that is not a stream |
+| `location`     | on a network change, else hourly | `latitude: float`, `longitude: float`, `ip_address: str`, `timezone: str`, `sunrise: str`, `sunset: str`, `vpn: bool` (a VPN tunnel was up during the lookup, so the position is the exit server's) |
 
 ### Battery detail without root
 
@@ -47,13 +48,25 @@ Scalable publishes no rate limits. `sc` does not retry a rate-limited request, s
 
 `stream` already names the transport every entry travels on, so a stream called `stream` made `read_measurement(r, "stream")` say two different things in one line. Clients read `broadcast` and fall back to `stream`, the name older versions of this service publish; a key one of those left behind is cleared with `redis-cli -n 1 DEL stream`.
 
+### What `health` says
+
+The age of a stream's newest entry says how old a measurement is, not why. `location` and `portfolio` publish nothing while they have nothing new to say, and `updates` is an hour old when all is well, so a job that hangs or raises on every tick looks, for a long time, like one with nothing to report. `health` lists every scheduled job with the interval it runs at and the last time its `run` returned without raising. A job whose `age` is several times its `interval` has stalled; that comparison is the whole client side, because a job that has never succeeded ages from the start of the service.
+
+A success is not a new measurement. A job that looked and found nothing to publish has succeeded, and so has one whose measurement could not be delivered because Redis was away. A job that is not scheduled — `bluetooth` without a system D-Bus — is not listed.
+
+### When `location` is looked up
+
+The position holds for as long as the machine stays on the network it was looked up on. The job therefore runs every 10 s and asks the two APIs seldom: once an hour, and when the network has changed. A change is any of the VPN tunnel coming up or going, the IPv4 default route in `/proc/net/route` moving to another interface or gateway, and the link under that route dropping and returning (`carrier_changes` in `/sys/class/net`), which is what waking up on another network looks like even where both hand out the same gateway address.
+
+The lookup waits until the network has looked the same on two ticks in a row: a tunnel is up before traffic takes it, and a lookup in between would record the old position under the new `vpn` flag. A lookup that fails is tried again after 30 s, then after twice as long each time up to an hour, and at once when the network changes again. The hour is counted on the wall clock, so a machine that slept through it is due when it wakes.
+
 ### Why `location` publishes nothing on failure
 
 Its payload is composite — a position, its timezone and that place's sunrise and sunset come from two different APIs — and a partial one would put a client's day/night switch at the wrong time. On any failure the job logs and publishes nothing, leaving the previous entry standing. The ipinfo token travels in an `Authorization` header rather than the URL, where request and proxy logs would record it.
 
 ## Scheduling and Concurrency
 
-`monitor.py` uses `schedule` to run each job on its own cadence. Every job runs in its own daemon thread behind a per-job lock: a tick that arrives while the previous run of the same job is still in flight is dropped, so a slow job can neither pile up threads nor delay the others. An exception inside a job is logged with its traceback and the scheduler carries on.
+`monitor.py` uses `schedule` to run each job on its own cadence. Every job runs in its own daemon thread behind a per-job lock: a tick that arrives while the previous run of the same job is still in flight is dropped, so a slow job can neither pile up threads nor delay the others. An exception inside a job is logged with its traceback and the scheduler carries on; a run that returns is reported to `health`.
 
 The VPN job derives its `connected` signal from the presence of a `/sys/class/net/<iface>` directory rather than from network activity — this is cheap, race-free, and avoids touching the VPN client process.
 
@@ -63,7 +76,7 @@ The VPN job derives its `connected` signal from the presence of a `/sys/class/ne
 
 The OBS connection is opened and closed on every tick, so OBS starting, stopping or changing its password is picked up without a restart. OBS closed degrades silently to `streaming: false, obs: false`; OBS refusing the connection — usually a wrong `OBS_PASSWORD` — degrades the same way and is logged once, not every second.
 
-Missing credentials, or a `credentials.json` that does not parse, disable the jobs that need them rather than stopping the service. A missing system D-Bus disables the `bluetooth` job the same way. Only an unreachable Redis at start stops it, and systemd restarts it.
+Missing credentials, or a `credentials.json` that does not parse, disable the jobs that need them rather than stopping the service. A missing system D-Bus disables the `bluetooth` job the same way. Only an unreachable Redis at start stops it, and systemd restarts it. A Redis that goes away later stops nothing: measurements are dropped until it is back, and the journal says so once when it is lost and once when it returns, not once per job per tick.
 
 ## Relation to Clients
 

@@ -6,6 +6,7 @@ systemd unit reads from ``~/.config/backend.env``, and through ``~/.config/crede
 for the secrets. Both are described in docs/install.md.
 """
 
+import datetime
 import json
 import logging
 import os
@@ -25,6 +26,7 @@ from jobs import (
     bluetooth,
     broadcast,
     claude_usage,
+    health,
     location,
     portfolio,
     power_supply,
@@ -53,10 +55,26 @@ def run_threaded(job: Callable[..., None], *args: Any, **kwargs: Any) -> None:
         except Exception:
             # The scheduler must outlive any one job; the traceback goes to the journal.
             logger.exception("%s raised", job.__module__)
+        else:
+            health.registry.succeeded(job_name(job))
         finally:
             lock.release()
 
     threading.Thread(target=target, daemon=True, name=job.__module__).start()
+
+
+def job_name(job: Callable[..., None]) -> str:
+    """What ``job`` is called in the ``health`` stream: the stream it writes, and the function
+    as well where a module has a second job beside ``run``."""
+    stream = job.__module__.rpartition(".")[2]
+    return stream if job.__name__ == "run" else f"{stream}.{job.__name__}"
+
+
+def every(when: schedule.Job, job: Callable[..., None], **kwargs: Any) -> None:
+    """Schedule ``job`` at ``when``, and tell the ``health`` stream how often to expect it."""
+    scheduled = when.do(run_threaded, job, **kwargs)
+    interval = datetime.timedelta(**{scheduled.unit: scheduled.interval})
+    health.registry.expect(job_name(job), interval.total_seconds())
 
 
 def connect_redis() -> redis.Redis:
@@ -93,18 +111,20 @@ def schedule_jobs(r: redis.Redis, credentials: dict[str, str]) -> None:
     except gi.repository.GLib.Error as error:
         logger.warning("no system D-Bus for BlueZ, the bluetooth job is disabled: %s", error)
     else:
-        schedule.every().second.do(run_threaded, bluetooth.run, r=r, manager=manager)
+        every(schedule.every().second, bluetooth.run, r=r, manager=manager)
 
-    schedule.every().second.do(run_threaded, power_supply.run, r=r)
-    schedule.every().minute.do(run_threaded, power_supply.refresh_tlp)
-    schedule.every().second.do(run_threaded, backlight.run, r=r)
-    schedule.every().second.do(run_threaded, audio.run, r=r)
-    schedule.every().second.do(run_threaded, broadcast.run, r=r, password=credentials.get("OBS_PASSWORD") or None)
-    schedule.every(10).seconds.do(run_threaded, vpn.run, r=r)
-    schedule.every(30).seconds.do(run_threaded, claude_usage.run, r=r)
-    schedule.every(5).minutes.do(run_threaded, portfolio.run, r=r)
-    schedule.every().hour.do(run_threaded, updates.run, r=r)
-    schedule.every().hour.at(":30").do(run_threaded, location.run, r=r, token=credentials.get("IPINFO_TOKEN"))
+    every(schedule.every().second, power_supply.run, r=r)
+    every(schedule.every().minute, power_supply.refresh_tlp)
+    every(schedule.every().second, backlight.run, r=r)
+    every(schedule.every().second, audio.run, r=r)
+    every(schedule.every().second, broadcast.run, r=r, password=credentials.get("OBS_PASSWORD") or None)
+    every(schedule.every(10).seconds, vpn.run, r=r)
+    # Often, to see the network change; it asks the two APIs only then, and once an hour.
+    every(schedule.every(10).seconds, location.run, r=r, token=credentials.get("IPINFO_TOKEN"))
+    every(schedule.every(30).seconds, claude_usage.run, r=r)
+    every(schedule.every(5).minutes, portfolio.run, r=r)
+    every(schedule.every().hour, updates.run, r=r)
+    every(schedule.every(10).seconds, health.run, r=r)
 
 
 def main() -> int:

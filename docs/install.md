@@ -143,6 +143,16 @@ BACKEND_OBS_HOST=localhost
 BACKEND_OBS_PORT=4455
 ```
 
+Each stream keeps its newest 86 400 entries, and `health` 8 640. `BACKEND_STREAM_MAXLEN` sets
+the number for every stream and `BACKEND_STREAM_MAXLEN_<STREAM>` for one, which wins:
+
+```bash
+BACKEND_STREAM_MAXLEN_PORTFOLIO=1000000
+```
+
+Redis holds every entry in memory, so a larger number costs memory for as long as the stream
+is that full.
+
 `BACKEND_SCALABLE_CLI` has no default: it is the path of the Scalable CLI when `sc` is not on
 the unit's `PATH`, or when `sc` there is another program of that name.
 

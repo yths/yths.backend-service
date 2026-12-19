@@ -85,6 +85,8 @@ Write the client so that it survives what the service does:
 
 - Expect `None`: a stream does not exist until its job has run once.
 - Treat a measurement several times older than its stream's frequency as no measurement.
+  For `location` and `portfolio`, which publish only when there is something to say, read
+  their job's `age` in `health` instead.
 - Ignore keys you do not know, and check `available` first on the streams that have it.
 
 The qtile bar's reader, `configuration/qtile/shared/stream.py` in
@@ -116,7 +118,7 @@ python monitor.py
 
 ## Reset a Stream Without Restarting
 
-Streams are capped at ~86 400 entries, but you can clear one explicitly if you want a clean slate (e.g. after fixing a misbehaving job):
+Streams are capped, but you can clear one explicitly if you want a clean slate (e.g. after fixing a misbehaving job):
 
 ```bash
 redis-cli -n 1 DEL bluetooth

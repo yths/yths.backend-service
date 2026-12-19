@@ -60,8 +60,9 @@ because `install.sh` — and `bootstrap.sh` in yths.dot-files — copy them flat
 
 1. Add `jobs/<stream>.py` with a `run(r, ...)` that ends in `publish(r, "<stream>", ...)`.
    Keep the parsing in a pure function beside it, so a test can reach it without Redis.
-2. Schedule it in `schedule_jobs` in `monitor.py`. Anything that can block — a subprocess,
-   a socket — goes through `subprocess_safe.run` or carries its own timeout.
+2. Schedule it in `schedule_jobs` in `monitor.py`, through `every`, which also enters it in
+   the `health` stream. Anything that can block — a subprocess, a socket — goes through
+   `subprocess_safe.run` or carries its own timeout.
 3. Document the payload in the stream table in [docs/notes.md](docs/notes.md). That table
    is the contract clients code against.
 4. Add the packages it needs to [setup.toml](setup.toml), or to its optional list if the

@@ -21,8 +21,8 @@ from unittest import mock
 
 from rich.console import Console
 
+import jobs
 import redis_debug
-from jobs import STREAM_MAXLEN
 
 OUTPUT = pathlib.Path(__file__).parent / "docs" / "preview" / "streams.svg"
 WIDTH = 132
@@ -58,6 +58,17 @@ STAGED: dict[str, tuple[int, float, dict[str, Any]]] = {
             "five_hour": {"utilization": 42.0, "resets_at": _at(hours=1), "resets_in": 3600},
             "seven_day": {"utilization": 7.0, "resets_at": _at(days=3), "resets_in": 259200},
             "stale": False,
+        },
+    ),
+    "health": (
+        10,
+        4,
+        {
+            "jobs": {
+                "audio": {"interval": 1, "last_success": _at(seconds=-4), "age": 0},
+                "location": {"interval": 10, "last_success": _at(seconds=-9), "age": 5},
+                "updates": {"interval": 3600, "last_success": _at(minutes=-40), "age": 2396},
+            }
         },
     ),
     "location": (
@@ -111,7 +122,8 @@ class StagedStreams:
 
     def xlen(self, key: bytes) -> int:
         """What a day of the stream's cadence leaves in it, under the cap every stream has."""
-        return min(STREAM_MAXLEN, DAY // STAGED[key.decode()][0])
+        stream = key.decode()
+        return min(jobs.maxlen(stream), DAY // STAGED[stream][0])
 
     def xrevrange(self, key: bytes, count: int | None = None) -> list[tuple[bytes, dict[bytes, bytes]]]:
         _every, age, measurement = STAGED[key.decode()]
