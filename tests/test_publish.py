@@ -1,59 +1,87 @@
 import json
+from collections.abc import Iterator
+from unittest.mock import Mock
 
-from shared import publish
+import pytest
+import redis.exceptions
 
-
-class _FakeRedis:
-    def __init__(self):
-        self.calls = []
-
-    def xadd(self, stream, fields, maxlen=None, approximate=None):
-        self.calls.append((stream, fields, maxlen, approximate))
+import jobs
 
 
-def test_publish_writes_one_measurement_field_as_json():
-    # The consumer decodes exactly one field, named `measurement`, holding a JSON object.
-    # Any other shape reads back as None on the consuming side, which is indistinguishable
-    # from the service being down.
-    r = _FakeRedis()
-    publish.publish(r, "vpn", {"connected": True, "city": "Reykjavík"})
-    stream, fields, _maxlen, _approximate = r.calls[0]
+# The cap is read once per stream and kept; a test that sets a variable needs it read again.
+@pytest.fixture(autouse=True)
+def fresh_configuration(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setattr(jobs, "_connection", jobs._Connection())
+    jobs.maxlen.cache_clear()
+    yield
+    jobs.maxlen.cache_clear()
+
+
+def test_an_entry_is_one_measurement_field_holding_json() -> None:
+    r = Mock()
+    jobs.publish(r, "vpn", {"connected": True})
+    (stream, fields), kwargs = r.xadd.call_args
     assert stream == "vpn"
-    assert set(fields) == {"measurement"}
-    assert json.loads(fields["measurement"]) == {"connected": True, "city": "Reykjavík"}
+    assert json.loads(fields["measurement"]) == {"connected": True}
+    assert kwargs == {"maxlen": jobs.STREAM_MAXLEN, "approximate": True}
 
 
-def test_publish_caps_the_stream_by_default():
-    r = _FakeRedis()
-    publish.publish(r, "vpn", {})
-    assert r.calls[0][2] == publish.DEFAULT_MAXLEN
+def test_a_stream_can_have_a_cap_of_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BACKEND_STREAM_MAXLEN_PORTFOLIO", "1000000")
+    assert jobs.maxlen("portfolio") == 1000000
+    assert jobs.maxlen("audio") == jobs.STREAM_MAXLEN
 
 
-def test_publish_honours_a_jobs_own_cap():
-    # claude_usage publishes ~2 KB per entry against ~50 bytes elsewhere, so it declares a
-    # smaller cap. Ignoring it would be ~185 MB of redis for one stream.
-    r = _FakeRedis()
-    publish.publish(r, "claude_usage", {}, maxlen=2880)
-    assert r.calls[0][2] == 2880
+def test_one_variable_caps_every_stream_and_the_stream_s_own_wins(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BACKEND_STREAM_MAXLEN", "500")
+    monkeypatch.setenv("BACKEND_STREAM_MAXLEN_AUDIO", "60")
+    assert jobs.maxlen("vpn") == 500
+    assert jobs.maxlen("health") == 500
+    assert jobs.maxlen("audio") == 60
 
 
-def test_publish_trims_approximately():
-    # Exact trimming costs a scan on every write; approximate trimming is what makes the cap
-    # free. The stream holds about maxlen entries, never fewer.
-    r = _FakeRedis()
-    publish.publish(r, "vpn", {})
-    assert r.calls[0][3] is True
+def test_health_keeps_less_than_the_default() -> None:
+    assert jobs.maxlen("health") == jobs.MAXLEN["health"] < jobs.STREAM_MAXLEN
 
 
-def test_connect_applies_bounded_timeouts():
-    # A client with no timeout blocks forever on an unreachable server, and a job that blocks
-    # forever holds its lock forever -- one wedged connection would silently stop that stream
-    # for the rest of the session.
-    client = publish.connect()
-    assert client.connection_pool.connection_kwargs["socket_timeout"] == 5
-    assert client.connection_pool.connection_kwargs["socket_connect_timeout"] == 2
+# XADD MAXLEN 0 empties the stream on every write, and a typo must not stop the service.
+@pytest.mark.parametrize("value", ["0", "-5", "many", "1e6", " "])
+def test_a_cap_that_is_no_number_of_entries_is_ignored(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("BACKEND_STREAM_MAXLEN_AUDIO", value)
+    assert jobs.maxlen("audio") == jobs.STREAM_MAXLEN
 
 
-def test_connect_overrides_reach_the_client():
-    client = publish.connect(socket_timeout=0.5)
-    assert client.connection_pool.connection_kwargs["socket_timeout"] == 0.5
+# Each job raised in its own thread on every tick: several tracebacks a second in the
+# journal for as long as Redis was away.
+@pytest.mark.parametrize("error", [redis.exceptions.ConnectionError("refused"), redis.exceptions.TimeoutError("slow")])
+def test_an_unreachable_redis_is_said_once_and_its_return_once(
+    caplog: pytest.LogCaptureFixture, error: Exception
+) -> None:
+    r = Mock()
+    with caplog.at_level("INFO", logger="jobs"):
+        r.xadd.side_effect = error
+        for stream in ("audio", "vpn", "audio"):
+            jobs.publish(r, stream, {})
+        r.xadd.side_effect = None
+        for stream in ("audio", "vpn"):
+            jobs.publish(r, stream, {})
+    assert [record.levelname for record in caplog.records] == ["WARNING", "INFO"]
+    assert "lost Redis" in caplog.records[0].getMessage()
+    assert "back" in caplog.records[1].getMessage()
+
+
+def test_a_second_outage_is_said_again(caplog: pytest.LogCaptureFixture) -> None:
+    r = Mock()
+    with caplog.at_level("WARNING", logger="jobs"):
+        for side_effect in (redis.exceptions.ConnectionError(), None, redis.exceptions.ConnectionError()):
+            r.xadd.side_effect = side_effect
+            jobs.publish(r, "audio", {})
+    assert len(caplog.records) == 2
+
+
+# A reachable Redis refusing the write is a defect to see in full, not an outage to wait out.
+def test_a_refused_write_still_raises() -> None:
+    r = Mock()
+    r.xadd.side_effect = redis.exceptions.ResponseError("WRONGTYPE")
+    with pytest.raises(redis.exceptions.ResponseError):
+        jobs.publish(r, "audio", {})

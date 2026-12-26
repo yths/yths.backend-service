@@ -5,91 +5,89 @@ checks.
 
 ## Setup
 
+The development packages are the `development` group in [setup.toml](setup.toml): `ruff`
+and `python-pytest` for the gate, and `python-rich` for `redis_debug.py` and its tests.
+
 ```bash
-yay -S ruff python-pytest
-helper/hooks/enable
+./install.sh --dev
 ```
 
-`helper/hooks/enable` arms the pre-commit gate for your clone. Git keeps hook configuration
-out of version control on purpose — cloning a repository must never run code its author
-chose — so a fresh clone starts with the gate off and nothing says so.
+That installs them with the rest and arms the pre-commit gate. On a clone made only to edit,
+without installing the service:
+
+```bash
+yay -S --needed ruff python-pytest python-rich
+hooks/enable
+```
+
+`hooks/enable` is needed once per clone. Git keeps hook configuration out of version control
+on purpose — cloning a repository must never run code its author chose — so a fresh clone
+starts with the gate off and nothing says so.
 
 ## The Gate
 
-Three checks run on every commit and refuse it if any fails:
+Two checks run on every commit and refuse it if either fails:
 
 ```bash
-ruff check .                       # lint and type-annotation enforcement
-pytest                             # the pure logic; see tests/README.md
-python helper/gendocs.py           # regenerate the marker blocks in the docs
-python helper/gendocs.py --check   # ...or just fail if they are stale
+ruff check .      # lint and type-annotation enforcement
+pytest            # see tests/README.md
 ```
 
-`gendocs.py` does more than regenerate: it refuses to run while a structural rule is broken —
-a module under `jobs/` that nothing schedules, a job missing part of its contract, an import
-with no Arch package recorded or no place in the `yay -S` line. The error names the offending
-file and what to do about it.
-
-The checks run against the working tree rather than the staged snapshot, because
-`backend.service` runs `monitor.py` out of this tree: a clean tree is the property worth
-defending, not a clean diff. `git commit --no-verify` bypasses them for one commit.
-
-This is a git hook rather than a CI workflow by choice. The tree *is* what the service runs,
-so the moment worth catching a broken one is before the commit, on the machine — not minutes
-later in a hosted runner. It also keeps the checks runnable with nothing but a clone and
-`ruff`.
+Both run against the working tree rather than the staged snapshot, because the service runs
+from this tree. `git commit --no-verify` bypasses them for one commit.
 
 Lint configuration lives in `pyproject.toml`, which holds tool configuration and nothing
 else. Prefer fixing a finding to suppressing it; where a rule genuinely cannot be satisfied,
 add a per-file entry under `[tool.ruff.lint.per-file-ignores]` with the reason, rather than
 an inline `# noqa`.
 
-## Restarting the Service
+## Layout
 
-The unit runs the clone, so a change is live at the next restart and not before:
+| Path | Holds |
+|---|---|
+| `monitor.py` | the entry point: reads configuration, schedules every job, runs until interrupted |
+| `jobs/` | one module per Redis stream, named after it, each exposing `run` |
+| `subprocess_safe.py`, `update_count.py`, `pacman_post_transaction.py` | the pacman hook and what it imports |
+| `redis_debug.py` | a live terminal viewer for the streams |
+| `backfill_portfolio.py`, `backfill_withings.py` | run by hand, once: put the past of a stream into it |
+| `stream_rebuild.py` | what the backfill scripts share: writing a stream again with a past in it |
+| `withings_login.py` | run by hand, once: signs the service in to a Withings account |
+| `capture_preview.py`, `docs/preview/` | the README's picture and what draws it |
+| `install.sh`, `setup.toml`, `backend.service`, `redis-updates.hook` | installation |
 
-```bash
-systemctl --user restart backend
-journalctl --user -u backend -f
-```
+The three hook modules stay at the repository root and import each other by bare name,
+because `install.sh` — and `bootstrap.sh` in yths.dot-files — copy them flat into
+/usr/local/bin. Moving or renaming one breaks the hook on every machine that installs it.
 
-The pacman hook is the exception — it runs a root-owned copy, and picking up a change means
-re-running the `install` commands in [docs/install.md](docs/install.md).
+## Adding a Stream
+
+1. Add `jobs/<stream>.py` with a `run(r, ...)` that ends in `publish(r, "<stream>", ...)`.
+   Keep the parsing in a pure function beside it, so a test can reach it without Redis.
+2. Schedule it in `schedule_jobs` in `monitor.py`, through `every`, which also enters it in
+   the `health` stream. Anything that can block — a subprocess, a socket — goes through
+   `subprocess_safe.run` or carries its own timeout.
+3. Document the payload in the stream table in [docs/notes.md](docs/notes.md). That table
+   is the contract clients code against.
+4. Add the packages it needs to [setup.toml](setup.toml), or to its optional list if the
+   stream degrades without them.
+5. Stage an entry for it in `capture_preview.py`, with invented values, and run that script:
+   the README pictures every stream, and a test fails while one is missing.
+
+Renaming a stream or a payload key breaks every client that reads it. Clients deploy
+separately, so a rename lands on the client side first, with a fallback to the old name,
+and here second.
 
 ## Commits
 
 [Conventional Commits](https://www.conventionalcommits.org): `type(scope): summary`, where
-the scope is the component touched.
+the scope is the stream or component touched.
 
 ```text
-fix(jobs/broadcast): treat a rejected password as OBS being unavailable
-refactor(jobs): one module per stream
-docs: generate the stream table from the jobs
+fix(audio): handle pactl failures gracefully
+feat(location): record whether the lookup went through the VPN
+docs: one table for the stream contract
 ```
 
-Explain in the body why the change is right, not what the diff already shows.
-
-That is also where a change's history belongs. A comment may say why the code is the way it
-is — present tense, aimed at the reader who would otherwise undo it — but not when or how it
-got that way. Git holds the chronology and cannot go stale; a docstring retelling it can, and
-a module that narrates its own past grows a paragraph per fix.
-
-## Renaming a Stream
-
-A stream name is a contract with processes that are deployed separately from this one, so it
-cannot be changed in one commit. Publish the new name here, leave the consumer reading the
-old name as a fallback, and delete that fallback once every machine runs a backend that
-publishes the new one. The `broadcast` entry in [docs/issues.md](docs/issues.md) is the
-worked example.
-
-## Where the Conventions Live
-
-Each component documents its own, next to the code it governs:
-
-| Adding a… | Read |
-|---|---|
-| stream | [jobs/README.md](jobs/README.md) |
-| module two jobs share | [shared/README.md](shared/README.md) |
-| tool or generator | [helper/README.md](helper/README.md) |
-| test | [tests/README.md](tests/README.md) |
-| document | [docs/style.md](docs/style.md) |
+Explain in the body why the change is right, not what the diff already shows. A comment may
+say why the code is the way it is, but not when or how it got that way: git holds the
+chronology and cannot go stale.

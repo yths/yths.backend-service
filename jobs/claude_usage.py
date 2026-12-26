@@ -1,272 +1,301 @@
-"""Publish how much of the Claude subscription's session and weekly budgets is spent.
+"""Claude plan usage: asked of the endpoint Claude Code asks, and read from its cache.
 
-Claude Code keeps utilization in memory only: nothing on disk carries the percentages, the
-transcripts under ``~/.claude/projects`` record token counts but not the rate-limit response
-headers, and there is no non-interactive CLI command. The only authoritative source is the
-endpoint the ``/usage`` view reads, so this job is the one that makes a request on the
-user's behalf rather than reading the machine.
+Claude Code fetches the account's usage limits -- the five-hour session window, the weekly
+windows, extra-usage credits -- from ``GET /api/oauth/usage`` and stores the last response in
+its global config, ``~/.claude.json``, under ``cachedUsageUtilization``. It only does so when
+its usage view is opened, so the cache alone can be hours old.
 
-The OAuth access token is borrowed read-only from Claude Code's credential file. This job
-never refreshes it -- refresh tokens rotate, so renewing one here would invalidate the CLI's
-copy and log the user out. An expired token is reported as such; Claude Code renews it on
-its next run.
+This job therefore asks the endpoint itself, at most every ``FETCH_EVERY``, with the access
+token Claude Code keeps in ``~/.claude/.credentials.json``, and publishes whichever of that
+answer and Claude Code's cache is newer. The endpoint is undocumented, so any answer it does
+not like is treated as an outage of the live source, not of the widget: the cache stands in.
+The one exception is a token the endpoint refuses. While the credentials file still holds
+that token and no reading is current, the payload is ``token_rejected`` in place of figures
+that only grow older: nothing here can mend it, and somebody has to sign in again.
 
-The endpoint is internal and undocumented, so nothing here is keyed on a fixed schema:
-unknown fields pass through verbatim and the only transformation is a ``resets_in``
-countdown alongside every ``resets_at``.
+The token is only ever read. Refreshing it would rotate the refresh token Claude Code holds
+and sign it out, so an expired token simply waits for Claude Code to refresh it, and a
+rejected one is not sent again until the credentials file holds a different one. Nothing is
+written to Claude Code's files.
+
+Only usage figures are published. The cache sits beside the account's name, e-mail and
+organisation, and none of that -- nor the token -- leaves this module.
 """
 
 import datetime
+import hashlib
 import json
 import logging
 import os
+import threading
 import time
 from typing import Any
 
+import redis
 import requests
-import schedule
 
-import shared.publish
+from jobs import publish
 
 logger = logging.getLogger(__name__)
 
-STREAM = "claude_usage"
+#: Older than this, a reading is published but flagged ``stale``: the live source has been
+#: failing for a while, and Claude Code has not fetched since either.
+STALE_AFTER = datetime.timedelta(minutes=15)
 
-#: The endpoint serves one request per two minutes and answers the rest with 429. Measured,
-#: not documented: at the 30 s this job used to poll at, three of every four requests were
-#: refused for three weeks, and the readings still only ever changed every two minutes. A
-#: slower cadence therefore costs no freshness -- it just stops asking for what was never
-#: going to be answered. The backoff below is what keeps this number from having to be right.
-INTERVAL = 120
+USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
+#: The header Claude Code sends to have an OAuth token accepted by the API.
+OAUTH_BETA = "oauth-2025-04-20"
+#: How often the endpoint is asked. The job itself runs more often so countdowns stay current.
+FETCH_EVERY = datetime.timedelta(minutes=5)
+#: How long to leave the endpoint alone after it rate-limits or fails without saying how long.
+BACK_OFF = datetime.timedelta(minutes=15)
+#: A token this close to expiry is left for Claude Code to refresh rather than sent.
+EXPIRY_MARGIN = datetime.timedelta(minutes=1)
+REQUEST_TIMEOUT = 10
 
-#: Two missed polls is enough to stop calling a cached reading current. It has to be derived
-#: from the cadence: at 30 s this was 60, which is shorter than the two minutes the endpoint
-#: actually refreshes in, so every healthy reading was flagged stale for half of each cycle.
-STALE_AFTER = INTERVAL * 2
-
-#: The same ~24 h window every other stream keeps. Derived, because this stream publishes the
-#: endpoint's whole payload -- ~2 KB against the ~50 bytes of a `bluetooth` entry -- so the
-#: number of entries a day is worth is the part that changes when the cadence does.
-MAXLEN = shared.publish.DEFAULT_MAXLEN // INTERVAL
-
-PAYLOAD = (
-    "`available: bool`, `stale: bool`, `age: int` (s since the last successful poll), "
-    "`reason: str?` (only when the last poll failed), plus the endpoint's payload verbatim "
-    "— `five_hour`, `seven_day`, `limits[]`, … Every object with a `resets_at` also gets "
-    "`resets_in: int?` seconds."
-)
-
-#: Longest a rejection may silence this job. Half an hour, because the reading is a slow
-#: number and a consumer showing a 30-minute-old utilization greyed out is better served than
-#: by a job that keeps asking.
-MAX_BACKOFF = 1800
-
-USAGE_URL = os.environ.get(
-    "BACKEND_CLAUDE_USAGE_URL", "https://api.anthropic.com/api/oauth/usage"
-)
-CREDENTIALS_PATH = os.path.expanduser(
-    os.environ.get("BACKEND_CLAUDE_CREDENTIALS", "~/.claude/.credentials.json")
-)
-
-#: The last payload that arrived, re-published with a staleness flag whenever a poll fails,
-#: so a consumer greys out a reading it can no longer trust instead of rendering 90 % as 0 %.
-_cache: dict[str, Any] = {}
-
-#: How long the endpoint's last rejection is being respected for, and the monotonic time it
-#: expires at. A dict for the same reason `_cache` is one: this is state the process carries
-#: between ticks, and mutating it needs no `global`.
-_throttle: dict[str, float] = {"seconds": 0.0, "until": 0.0}
+#: The windows the payload carries alongside ``limits``, as Claude Code names them.
+WINDOWS = ("five_hour", "seven_day")
 
 
-def cadence(scheduler: schedule.Scheduler) -> schedule.Job:
-    return scheduler.every(INTERVAL).seconds
+def config_path() -> str:
+    """Where Claude Code keeps its global config, honouring ``CLAUDE_CONFIG_DIR``."""
+    directory = os.environ.get("CLAUDE_CONFIG_DIR")
+    if directory:
+        return os.path.join(os.path.expanduser(directory), ".claude.json")
+    return os.path.expanduser("~/.claude.json")
 
 
-def read_access_token(path: str | None = None) -> tuple[str | None, float | None]:
-    """Return ``(access_token, expires_at_ms)`` from Claude Code's credential file.
+def credentials_path() -> str:
+    """Where Claude Code keeps its OAuth credentials, honouring ``CLAUDE_CONFIG_DIR``."""
+    directory = os.environ.get("CLAUDE_CONFIG_DIR")
+    base = os.path.expanduser(directory) if directory else os.path.expanduser("~/.claude")
+    return os.path.join(base, ".credentials.json")
 
-    Returns ``(None, None)`` if the file is missing, unreadable, or carries no token, so a
-    host without Claude Code degrades to "unavailable" instead of raising. ``expires_at_ms``
-    is ``None`` when the file omits it.
+
+def read_token(path: str | None = None, now_ms: float | None = None) -> str | None:
+    """The stored access token, or ``None`` when there is none or it is (about to be) expired.
+
+    An expired token is not refreshed here: see the module docstring.
     """
     try:
-        with open(path or CREDENTIALS_PATH) as input_handle:
-            oauth = json.load(input_handle).get("claudeAiOauth")
-    except (OSError, ValueError):
-        return None, None
-    if not isinstance(oauth, dict) or not oauth.get("accessToken"):
-        return None, None
-    return oauth["accessToken"], oauth.get("expiresAt")
+        with open(path or credentials_path(), encoding="utf-8") as handle:
+            oauth = json.load(handle).get("claudeAiOauth")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(oauth, dict):
+        return None
+    token, expires_ms = oauth.get("accessToken"), oauth.get("expiresAt")
+    if not isinstance(token, str) or not token:
+        return None
+    now_ms = time.time() * 1000 if now_ms is None else now_ms
+    margin_ms = EXPIRY_MARGIN.total_seconds() * 1000
+    if isinstance(expires_ms, (int, float)) and expires_ms - margin_ms <= now_ms:
+        return None
+    return token
 
 
-def is_expired(expires_at_ms: float | None, now: float | None = None) -> bool:
-    """Whether the access token is past its expiry.
+def _fingerprint(token: str) -> str:
+    """Enough to recognise a token again without keeping it."""
+    return hashlib.sha256(token.encode()).hexdigest()
 
-    An absent expiry is treated as valid -- better to attempt the call and let the endpoint
-    decide than to suppress it on a missing field.
+
+def _retry_after(response: requests.Response) -> datetime.timedelta:
+    try:
+        return datetime.timedelta(seconds=max(0, int(response.headers.get("Retry-After", ""))))
+    except ValueError:
+        return BACK_OFF
+
+
+class LiveUsage:
+    """Asks the usage endpoint, no more often than it should be asked.
+
+    ``latest`` is the newest answer in the shape of Claude Code's cache entry, so it goes
+    through ``build_measurement`` the same way.
     """
-    if not isinstance(expires_at_ms, int | float) or isinstance(expires_at_ms, bool):
-        return False
-    return expires_at_ms / 1000 <= (time.time() if now is None else now)
+
+    def __init__(self, get: Any = requests.get, clock: Any = time.monotonic) -> None:
+        self.get = get
+        self.clock = clock
+        self.latest: dict[str, Any] | None = None
+        self.next_attempt = 0.0
+        self.rejected: str | None = None
+        self.lock = threading.Lock()
+
+    def _wait(self, delay: datetime.timedelta) -> None:
+        self.next_attempt = self.clock() + delay.total_seconds()
+
+    def refuses(self, token: str | None) -> bool:
+        """Whether the endpoint refused ``token``, the one the credentials file holds now.
+
+        A token that has expired is ``None`` and is not refused: Claude Code replaces it the
+        next time it runs, with nobody signing in.
+        """
+        with self.lock:
+            return token is not None and self.rejected == _fingerprint(token)
+
+    def refresh(self, token: str | None, account: str | None) -> None:
+        """Ask the endpoint if it is due and ``token`` is usable; failures only log."""
+        with self.lock:
+            if token is None or self.clock() < self.next_attempt:
+                return
+            if self.rejected == _fingerprint(token):
+                return
+            try:
+                response = self.get(
+                    USAGE_URL,
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "anthropic-beta": OAUTH_BETA,
+                        "User-Agent": "yths.backend-service",
+                    },
+                    timeout=REQUEST_TIMEOUT,
+                )
+            except requests.RequestException as error:
+                logger.info("claude_usage: the usage endpoint is unreachable: %s", type(error).__name__)
+                self._wait(BACK_OFF)
+                return
+            if response.status_code in (401, 403):
+                # Not retried with the same token: Claude Code will put a fresh one in place.
+                logger.warning("claude_usage: the usage endpoint refused the token (%s)", response.status_code)
+                self.rejected = _fingerprint(token)
+                return
+            if response.status_code == 429:
+                delay = _retry_after(response)
+                logger.info("claude_usage: rate-limited, asking again in %s", delay)
+                self._wait(delay)
+                return
+            try:
+                utilization = response.json() if response.ok else None
+            except ValueError:
+                utilization = None
+            if not isinstance(utilization, dict):
+                logger.warning("claude_usage: the usage endpoint answered %s without usage", response.status_code)
+                self._wait(BACK_OFF)
+                return
+            self.latest = {
+                "fetchedAtMs": int(time.time() * 1000),
+                "accountUuid": account,
+                "utilization": utilization,
+            }
+            self.rejected = None
+            self._wait(FETCH_EVERY)
 
 
-def fetch(token: str, url: str | None = None, timeout: int = 5) -> Any:
-    """GET the usage endpoint and return the decoded payload.
+def newest_cache(config: Any, live: dict[str, Any] | None) -> Any:
+    """``config`` with ``cachedUsageUtilization`` replaced by ``live`` when that is newer.
 
-    Raises ``requests.RequestException`` on transport or HTTP errors, and ``ValueError`` if
-    the body is not JSON.
+    A live answer stands in even where Claude Code has never cached one.
     """
-    response = requests.get(
-        url or USAGE_URL,
-        headers={
-            "Authorization": f"Bearer {token}",
-            "anthropic-beta": "oauth-2025-04-20",
-            "anthropic-version": "2023-06-01",
-            "Content-Type": "application/json",
-        },
-        timeout=timeout,
-    )
-    response.raise_for_status()
-    return response.json()
+    if live is None:
+        return config
+    cached = config.get("cachedUsageUtilization") if isinstance(config, dict) else None
+    cached_ms = cached.get("fetchedAtMs") if isinstance(cached, dict) else None
+    if isinstance(cached_ms, (int, float)) and cached_ms > live["fetchedAtMs"]:
+        return config
+    return {**(config if isinstance(config, dict) else {}), "cachedUsageUtilization": live}
 
 
-def _seconds_until(value: Any, now: float) -> int | None:
-    """Seconds from ``now`` until the ISO-8601 ``value``, clamped at 0.
+def read_config(path: str | None = None) -> Any:
+    """The parsed config file, or ``None`` when it is absent.
 
-    Returns ``None`` if the value is absent or unparseable.
+    Raises ``ValueError`` when the file is not valid JSON -- including while Claude Code is
+    halfway through rewriting it -- so the caller can skip a tick instead of publishing an
+    outage that is really a torn read.
     """
+    try:
+        with open(path or config_path(), encoding="utf-8") as handle:
+            return json.load(handle)
+    except FileNotFoundError:
+        return None
+
+
+def _parse_time(value: object) -> datetime.datetime | None:
     if not isinstance(value, str):
         return None
     try:
-        target = datetime.datetime.fromisoformat(value)
+        moment = datetime.datetime.fromisoformat(value)
     except ValueError:
         return None
-    if target.tzinfo is None:
-        target = target.replace(tzinfo=datetime.UTC)
-    return max(0, int(target.timestamp() - now))
+    return moment if moment.tzinfo else moment.replace(tzinfo=datetime.UTC)
 
 
-def _with_countdown(value: Any, now: float) -> Any:
-    """Recursively copy ``value``, adding ``resets_in`` beside every ``resets_at``.
-
-    Applied to the whole payload rather than to named windows, so limit objects nested in
-    ``limits[]`` -- and any window the endpoint grows later -- get a countdown without this
-    module knowing their names.
-    """
-    if isinstance(value, dict):
-        result = {key: _with_countdown(item, now) for key, item in value.items()}
-        if "resets_at" in result:
-            result["resets_in"] = _seconds_until(value.get("resets_at"), now)
-        return result
-    if isinstance(value, list):
-        return [_with_countdown(item, now) for item in value]
-    return value
+def _with_countdown(entry: dict[str, Any], now: datetime.datetime) -> dict[str, Any]:
+    """``entry`` plus ``resets_in``, seconds until ``resets_at`` (negative once passed)."""
+    entry = dict(entry)
+    moment = _parse_time(entry.get("resets_at"))
+    entry["resets_in"] = None if moment is None else int((moment - now).total_seconds())
+    return entry
 
 
-def stamp(
-    payload: Any, fetched_at: float, stale_after: float, now: float | None = None
-) -> dict[str, Any]:
-    """Build the published measurement from a fetched payload.
+def _unavailable(reason: str) -> dict[str, Any]:
+    return {"available": False, "reason": reason}
 
-    ``utilization`` is already a 0-100 percent as the endpoint returns it -- the same number
-    ``limits[].percent`` and the website show -- so it is passed through untouched.
 
-    Countdowns are recomputed here rather than at fetch time because ``resets_at`` is
-    absolute wall-clock: a cached payload's utilization goes stale, but its reset time stays
-    correct and should keep ticking down.
-    """
-    now = time.time() if now is None else now
-    age = max(0, int(now - fetched_at))
-    measurement: dict[str, Any] = {"available": True, "stale": age > stale_after, "age": age}
-    if isinstance(payload, dict):
-        for key, value in payload.items():
-            if key not in measurement:
-                measurement[key] = _with_countdown(value, now)
+def build_measurement(config: Any, now: datetime.datetime | None = None) -> dict[str, Any]:
+    """The ``claude_usage`` payload for ``config``, Claude Code's parsed config file."""
+    now = now or datetime.datetime.now(datetime.UTC)
+    if not isinstance(config, dict):
+        return _unavailable("no_config")
+    cache = config.get("cachedUsageUtilization")
+    if not isinstance(cache, dict):
+        return _unavailable("no_cache")
+    utilization = cache.get("utilization")
+    fetched_ms = cache.get("fetchedAtMs")
+    if not isinstance(utilization, dict) or not isinstance(fetched_ms, (int, float)):
+        return _unavailable("bad_response")
+
+    # The cache is per login. After switching accounts it still holds the old account's
+    # figures until Claude Code fetches again, and those are not this account's limits.
+    account = (config.get("oauthAccount") or {}).get("accountUuid")
+    if account and cache.get("accountUuid") and cache["accountUuid"] != account:
+        return _unavailable("other_account")
+
+    fetched_at = datetime.datetime.fromtimestamp(fetched_ms / 1000, datetime.UTC)
+    age = now - fetched_at
+
+    limits = [
+        _with_countdown(limit, now)
+        for limit in utilization.get("limits") or []
+        if isinstance(limit, dict)
+    ]
+    measurement = {
+        "available": True,
+        "fetched_at": fetched_at.isoformat(),
+        "age": int(age.total_seconds()),
+        "limits": limits,
+        "extra_usage": utilization.get("extra_usage") if isinstance(utilization.get("extra_usage"), dict) else None,
+    }
+    for window in WINDOWS:
+        value = utilization.get(window)
+        measurement[window] = _with_countdown(value, now) if isinstance(value, dict) else None
+
+    # A window whose reset has passed was refilled since the cache was written, so its
+    # figure overstates the usage now -- the same untrustworthiness as an old fetch.
+    reset_passed = any(
+        entry.get("resets_in") is not None and entry["resets_in"] < 0
+        for entry in [*limits, *(measurement[w] for w in WINDOWS if measurement[w])]
+    )
+    measurement["stale"] = age > STALE_AFTER or reset_passed
     return measurement
 
 
-def _backoff_seconds(response: requests.Response | None) -> float:
-    """How long to stop asking after a rejection, doubling while rejections continue.
+_live = LiveUsage()
 
-    ``Retry-After`` is honoured when it names a positive number of seconds. This endpoint
-    sends ``Retry-After: 0`` alongside its 429, which read literally means "retry
-    immediately" from a server that is refusing to answer -- so a non-positive value is
-    treated as absent, and the doubling delay is used instead.
-    """
-    header = response.headers.get("Retry-After") if response is not None else None
+
+def run(r: redis.Redis) -> None:
+    # Claude Code rewrites ~/.claude.json while it runs, so an unparseable file is usually a
+    # torn read rather than an outage: skip the tick and let the previous entry stand.
     try:
-        stated = float(header)
-    except (TypeError, ValueError):
-        stated = 0.0
-    if stated > 0:
-        return min(stated, MAX_BACKOFF)
-    return min(max(INTERVAL, _throttle["seconds"] * 2), MAX_BACKOFF)
-
-
-def _throttled(now: float | None = None) -> bool:
-    """Whether the last rejection is still being respected."""
-    return (time.monotonic() if now is None else now) < _throttle["until"]
-
-
-def _poll() -> str | None:
-    """Refresh the cache from the endpoint; return a failure reason, or ``None`` on success.
-
-    The credential file is re-read every poll rather than cached, so a token refresh written
-    by Claude Code is picked up on the next tick.
-    """
-    if _throttled():
-        # No request at all. A 429 is the endpoint saying the answer will not be different
-        # yet, and asking anyway is how three of every four requests came to be refused.
-        return "rate_limited"
-    token, expires_at = read_access_token()
-    if token is None:
-        return "no_credentials"
-    if is_expired(expires_at):
-        # Calling would be a guaranteed 401. Claude Code renews the token on its next run;
-        # this job never does, because refresh tokens rotate and renewing one here would log
-        # the CLI out.
-        return "token_expired"
-    try:
-        payload = fetch(token)
-        if not isinstance(payload, dict):
-            raise ValueError("usage payload is not an object")
-    except requests.exceptions.HTTPError as error:
-        # Status code only: neither the token nor the body reaches the log.
-        status = getattr(error.response, "status_code", "error")
-        if status == 429:
-            _throttle["seconds"] = _backoff_seconds(error.response)
-            _throttle["until"] = time.monotonic() + _throttle["seconds"]
-            logger.warning("rate limited; not asking again for %.0f s", _throttle["seconds"])
-        else:
-            logger.warning("usage endpoint returned %s", status)
-        return f"http_{status}"
-    except requests.exceptions.RequestException:
-        logger.warning("usage endpoint unreachable")
-        return "network_error"
-    except ValueError:
-        logger.warning("usage endpoint returned non-JSON")
-        return "bad_response"
-    # fetched_at first, so "payload present" always implies "timestamp present".
-    _cache["fetched_at"] = time.time()
-    _cache["payload"] = payload
-    _throttle["seconds"] = 0.0
-    _throttle["until"] = 0.0
-    return None
-
-
-def collect(credentials: dict[str, str]) -> dict[str, Any]:
-    """The newest reading, or the last one flagged stale with the reason it could not be
-    refreshed.
-
-    Failure degrades to a flagged heartbeat rather than to silence, because a consumer can
-    grey out a reading it knows is old -- it cannot distinguish an absent entry from a dead
-    service.
-    """
-    reason = _poll()
-    if "payload" in _cache:
-        measurement = stamp(_cache["payload"], _cache["fetched_at"], STALE_AFTER)
-    else:
-        measurement = {"available": False, "stale": True}
-    if reason is not None:
-        measurement["reason"] = reason
-    return measurement
+        config = read_config()
+    except (OSError, ValueError) as error:
+        logger.warning("claude_usage: could not read the Claude Code config, skipping: %s", error)
+        return
+    account = (config.get("oauthAccount") or {}).get("accountUuid") if isinstance(config, dict) else None
+    token = read_token()
+    _live.refresh(token, account)
+    measurement = build_measurement(newest_cache(config, _live.latest))
+    # A current reading is shown whoever fetched it. Without one, a refused token is the
+    # reason there is none, and the only reason a client can tell somebody to act on.
+    if _live.refuses(token) and not (measurement["available"] and not measurement["stale"]):
+        measurement = _unavailable("token_rejected")
+    publish(r, "claude_usage", measurement)

@@ -1,65 +1,53 @@
-"""Publish whether OBS is running and whether it is broadcasting."""
+"""Whether OBS is running and live, via the OBS WebSocket.
 
+Published as ``broadcast`` rather than ``stream``: the payload is the state of a broadcast,
+and ``stream`` already names the Redis transport every entry travels on. Clients that still
+read ``stream`` can clear the stale key with ``redis-cli -n 1 DEL stream``.
+"""
+
+import contextlib
 import logging
 import os
-from typing import Any
 
 import obsws_python
 import obsws_python.error
-import schedule
+import redis
+import websocket
 
-import shared.publish
+from jobs import publish
 
 logger = logging.getLogger(__name__)
-
-STREAM = "broadcast"
-MAXLEN = shared.publish.DEFAULT_MAXLEN
-PAYLOAD = "`streaming: bool`, `obs: bool`"
+# obsws_python logs every refused connection at ERROR; with OBS closed that is once a second.
+logging.getLogger("obsws_python").setLevel(logging.CRITICAL)
 
 HOST = os.environ.get("BACKEND_OBS_HOST", "localhost")
 PORT = int(os.environ.get("BACKEND_OBS_PORT", "4455"))
 
-#: Long enough to cross a loopback socket, short enough that a wedged OBS cannot hold the
-#: job's lock past its own next tick.
-TIMEOUT = 3
-
-#: Everything a closed, starting, wrong-port or wrong-password OBS raises. ``OBSSDKError``
-#: covers the authentication failures, which do not surface as socket errors and used to
-#: escape this job into the scheduler's blanket handler -- publishing nothing at all, which
-#: a consumer cannot tell from the service being dead.
-CONNECTION_ERRORS = (
-    ConnectionRefusedError,
-    OSError,
-    TimeoutError,
-    obsws_python.error.OBSSDKError,
-)
+#: The last refusal logged, so a persistent misconfiguration is reported once.
+_last_error: dict[str, str | None] = {"message": None}
 
 
-def cadence(scheduler: schedule.Scheduler) -> schedule.Job:
-    return scheduler.every().second
-
-
-def collect(credentials: dict[str, str]) -> dict[str, Any]:
-    """Ask OBS for its stream status, connecting afresh each tick.
-
-    The connection is not held between ticks on purpose: OBS is started and stopped by hand
-    while this service runs for weeks, so a cached client would have to detect and rebuild a
-    dead connection anyway. Connecting costs one loopback round trip and makes *OBS is not
-    running* the same code path as *OBS was never running*.
-    """
-    password = credentials.get("OBS_PASSWORD") or None
+def run(r: redis.Redis, password: str | None = None, host: str = HOST, port: int = PORT) -> None:
+    obs_running = False
+    streaming = False
+    client = None
     try:
-        arguments = {"host": HOST, "port": PORT, "timeout": TIMEOUT}
-        if password is not None:
-            arguments["password"] = password
-        client = obsws_python.ReqClient(**arguments)
-        status = client.get_stream_status()
-        client.disconnect()
-    except CONNECTION_ERRORS:
-        return {"streaming": False, "obs": False}
-    except AttributeError:
-        # The status object's shape is the SDK's, not ours; a version that renames the field
-        # would otherwise take the whole job down rather than one reading.
-        logger.warning("OBS returned a stream status this version cannot read")
-        return {"streaming": False, "obs": True}
-    return {"streaming": bool(status.output_active), "obs": True}
+        # The connection is made per tick, so OBS starting, stopping or changing its password
+        # is picked up on the next one without restarting the service.
+        client = obsws_python.ReqClient(host=host, port=port, password=password or "", timeout=3)
+        streaming = bool(client.get_stream_status().output_active)
+        obs_running = True
+    except (ConnectionRefusedError, OSError, TimeoutError):
+        # OBS is closed: the ordinary case, and not worth a log line every second.
+        _last_error["message"] = None
+    except (obsws_python.error.OBSSDKError, websocket.WebSocketException) as error:
+        # OBS is up but refused us -- usually a wrong OBS_PASSWORD. Said once, not per tick.
+        message = f"{type(error).__name__}: {error}"
+        if message != _last_error["message"]:
+            logger.warning("broadcast: OBS WebSocket refused the connection: %s", message)
+        _last_error["message"] = message
+    finally:
+        if client is not None:
+            with contextlib.suppress(Exception):
+                client.disconnect()
+    publish(r, "broadcast", {"streaming": streaming, "obs": obs_running})

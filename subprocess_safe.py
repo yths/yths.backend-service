@@ -12,18 +12,18 @@ at most _REAP_TIMEOUT additional seconds. If the secondary wait also
 times out, TimeoutExpired is raised regardless — the orphaned child
 remains adopted by init.
 """
-
 import contextlib
 import os
 import signal
 import subprocess
+from collections.abc import Sequence
 from typing import Any
 
 _REAP_TIMEOUT = 2
 
 
-def run(argv: list[str], timeout: float, **kwargs: Any) -> subprocess.CompletedProcess:
-    """Run ``argv`` with a strict wall-time bound. Same return shape as ``subprocess.run``."""
+def run(argv: Sequence[str], timeout: float, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    """Run argv with a strict wall-time bound. Same return shape as subprocess.run."""
     kwargs.setdefault("stdout", subprocess.PIPE)
     kwargs.setdefault("stderr", subprocess.PIPE)
     kwargs.setdefault("text", True)

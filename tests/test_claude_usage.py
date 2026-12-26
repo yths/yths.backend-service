@@ -1,328 +1,322 @@
 import datetime
 import json
-import time
-from unittest.mock import patch
+import pathlib
+from typing import Any, Never
+from unittest.mock import Mock
 
 import pytest
 import requests
 
+import jobs
 from jobs import claude_usage
 
-_RESET = "2026-08-09T10:50:00+00:00"
-_RESET_TS = datetime.datetime.fromisoformat(_RESET).timestamp()
+NOW = datetime.datetime(2026, 11, 15, 13, 0, tzinfo=datetime.UTC)
+ACCOUNT = "00000000-0000-0000-0000-000000000001"
 
-# Trimmed from a real response. Guards the two things a schema change would
-# break silently: `utilization` is already a 0-100 percent, and unreleased
-# windows arrive as explicit nulls rather than being absent.
-_LIVE_SAMPLE = {
-    "five_hour": {
-        "utilization": 87.0,
-        "resets_at": _RESET,
-        "limit_dollars": None,
-    },
-    "seven_day": {"utilization": 44.0, "resets_at": "2026-08-12T15:00:00+00:00"},
-    "seven_day_opus": None,
-    "extra_usage": {"is_enabled": False, "utilization": None},
-    "limits": [
-        {"kind": "session", "group": "session", "percent": 87, "resets_at": _RESET},
+
+def config(
+    fetched: datetime.datetime = NOW - datetime.timedelta(minutes=1),
+    session_reset: str = "2026-11-15T14:00:00+00:00",
+    account: str | None = ACCOUNT,
+    cache_account: str | None = ACCOUNT,
+) -> dict[str, Any]:
+    return {
+        "oauthAccount": {"accountUuid": account, "emailAddress": "someone@example.com"},
+        "cachedUsageUtilization": {
+            "fetchedAtMs": int(fetched.timestamp() * 1000),
+            "accountUuid": cache_account,
+            "utilization": {
+                "five_hour": {"utilization": 42, "resets_at": session_reset},
+                "seven_day": {"utilization": 7, "resets_at": "2026-11-18T15:00:00+00:00"},
+                "extra_usage": {"is_enabled": False},
+                "limits": [
+                    {"kind": "session", "percent": 42, "severity": "normal",
+                     "resets_at": session_reset},
+                    {"kind": "weekly_all", "percent": 7, "severity": "normal",
+                     "resets_at": "2026-11-18T15:00:00+00:00"},
+                ],
+            },
+        },
+    }
+
+
+def test_a_fresh_cache_is_available_with_countdowns() -> None:
+    measurement = claude_usage.build_measurement(config(), NOW)
+    assert measurement["available"] is True
+    assert measurement["stale"] is False
+    assert measurement["age"] == 60
+    session = measurement["limits"][0]
+    assert (session["kind"], session["percent"], session["resets_in"]) == ("session", 42, 3600)
+    assert measurement["five_hour"]["resets_in"] == 3600
+    assert measurement["extra_usage"] == {"is_enabled": False}
+
+
+def test_nothing_identifying_is_published() -> None:
+    published = json.dumps(claude_usage.build_measurement(config(), NOW))
+    assert ACCOUNT not in published
+    assert "someone@example.com" not in published
+
+
+def test_an_old_fetch_is_stale() -> None:
+    old = config(fetched=NOW - claude_usage.STALE_AFTER - datetime.timedelta(seconds=1))
+    assert claude_usage.build_measurement(old, NOW)["stale"] is True
+
+
+def test_a_window_that_has_reset_since_the_fetch_is_stale() -> None:
+    passed = config(session_reset="2026-11-15T12:59:00+00:00")
+    assert claude_usage.build_measurement(passed, NOW)["stale"] is True
+
+
+def test_figures_for_a_previous_login_are_not_shown() -> None:
+    switched = config(cache_account="00000000-0000-0000-0000-000000000002")
+    assert claude_usage.build_measurement(switched, NOW) == {
+        "available": False, "reason": "other_account",
+    }
+
+
+@pytest.mark.parametrize(
+    ("given", "reason"),
+    [
+        (None, "no_config"),
+        ({}, "no_cache"),
+        ({"cachedUsageUtilization": {"utilization": []}}, "bad_response"),
     ],
-    "member_dashboard_available": False,
-}
+)
+def test_missing_or_malformed_caches_are_unavailable(given: object, reason: str) -> None:
+    assert claude_usage.build_measurement(given, NOW) == {"available": False, "reason": reason}
 
 
-class _FakeResponse:
-    def __init__(self, payload=None, error=None):
-        self._payload = payload
-        self._error = error
+def test_the_config_dir_override_is_honoured(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    assert claude_usage.config_path() == str(tmp_path / ".claude.json")
 
-    def raise_for_status(self):
-        if self._error is not None:
-            raise self._error
 
-    def json(self):
-        if isinstance(self._payload, Exception):
-            raise self._payload
-        return self._payload
+def test_an_absent_config_reads_as_none(tmp_path: pathlib.Path) -> None:
+    assert claude_usage.read_config(str(tmp_path / "missing.json")) is None
 
 
-def _write(tmp_path, content):
-    path = tmp_path / "credentials.json"
-    path.write_text(content)
-    return str(path)
+@pytest.fixture
+def live(monkeypatch: pytest.MonkeyPatch) -> claude_usage.LiveUsage:
+    """A fresh live source with no token, so job tests never reach the network."""
+    source = claude_usage.LiveUsage(get=Mock(side_effect=AssertionError("no network in tests")))
+    monkeypatch.setattr(claude_usage, "_live", source)
+    monkeypatch.setattr(claude_usage, "read_token", lambda: None)
+    return source
 
 
-def test_read_access_token_returns_token_and_expiry(tmp_path):
-    path = _write(
-        tmp_path,
-        json.dumps({"claudeAiOauth": {"accessToken": "abc", "expiresAt": 1786282593246}}),
-    )
-    assert claude_usage.read_access_token(path) == ("abc", 1786282593246)
+def test_the_job_publishes_to_the_claude_usage_stream(
+    monkeypatch: pytest.MonkeyPatch, live: claude_usage.LiveUsage,
+) -> None:
+    monkeypatch.setattr(claude_usage, "read_config", config)
+    r = Mock()
+    claude_usage.run(r)
+    args, kwargs = r.xadd.call_args
+    assert args[0] == "claude_usage"
+    assert kwargs == {"maxlen": jobs.STREAM_MAXLEN, "approximate": True}
+    assert json.loads(args[1]["measurement"])["available"] is True
 
 
-def test_read_access_token_without_expiry(tmp_path):
-    path = _write(tmp_path, json.dumps({"claudeAiOauth": {"accessToken": "abc"}}))
-    assert claude_usage.read_access_token(path) == ("abc", None)
+def test_a_torn_read_publishes_nothing(monkeypatch: pytest.MonkeyPatch, live: claude_usage.LiveUsage) -> None:
+    def torn() -> Never:
+        raise ValueError("Expecting value")
+    monkeypatch.setattr(claude_usage, "read_config", torn)
+    r = Mock()
+    claude_usage.run(r)
+    r.xadd.assert_not_called()
 
 
-def test_read_access_token_missing_file(tmp_path):
-    assert claude_usage.read_access_token(str(tmp_path / "absent.json")) == (None, None)
+# ------------------------------------------------------------------ the live endpoint
 
 
-def test_read_access_token_malformed_json(tmp_path):
-    assert claude_usage.read_access_token(_write(tmp_path, "{not json")) == (None, None)
+USAGE = {"five_hour": {"utilization": 6, "resets_at": "2026-11-15T19:00:00+00:00"}, "limits": []}
 
 
-def test_read_access_token_without_oauth_block(tmp_path):
-    assert claude_usage.read_access_token(_write(tmp_path, "{}")) == (None, None)
+def response(status: int = 200, body: object = USAGE, headers: dict[str, str] | None = None) -> Mock:
+    answer = Mock(status_code=status, ok=200 <= status < 300, headers=headers or {})
+    answer.json.return_value = body
+    return answer
 
 
-def test_read_access_token_with_empty_token(tmp_path):
-    path = _write(tmp_path, json.dumps({"claudeAiOauth": {"accessToken": ""}}))
-    assert claude_usage.read_access_token(path) == (None, None)
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
 
+    def __call__(self) -> float:
+        return self.now
 
-def test_is_expired_true_for_past_expiry():
-    assert claude_usage.is_expired(1_000_000, now=1001) is True
 
+def source(*answers: Mock) -> tuple[claude_usage.LiveUsage, Mock, Clock]:
+    get, clock = Mock(side_effect=list(answers)), Clock()
+    return claude_usage.LiveUsage(get=get, clock=clock), get, clock
 
-def test_is_expired_false_for_future_expiry():
-    assert claude_usage.is_expired(2_000_000, now=1000) is False
 
+def test_the_endpoint_is_asked_with_the_token_and_the_oauth_beta() -> None:
+    live, get, _ = source(response())
+    live.refresh("token-a", ACCOUNT)
+    url, kwargs = get.call_args.args[0], get.call_args.kwargs
+    assert url == claude_usage.USAGE_URL
+    assert kwargs["headers"]["Authorization"] == "Bearer token-a"
+    assert kwargs["headers"]["anthropic-beta"] == claude_usage.OAUTH_BETA
+    assert kwargs["timeout"]
+    assert live.latest is not None
+    assert live.latest["utilization"] == USAGE and live.latest["accountUuid"] == ACCOUNT
 
-def test_is_expired_false_when_expiry_absent():
-    assert claude_usage.is_expired(None, now=1000) is False
 
+def test_the_endpoint_is_asked_at_most_every_few_minutes() -> None:
+    live, get, clock = source(response(), response())
+    live.refresh("token-a", ACCOUNT)
+    clock.now += claude_usage.FETCH_EVERY.total_seconds() - 1
+    live.refresh("token-a", ACCOUNT)
+    assert get.call_count == 1
+    clock.now += 1
+    live.refresh("token-a", ACCOUNT)
+    assert get.call_count == 2
 
-def test_fetch_sends_oauth_headers():
-    captured = {}
 
-    def fake_get(url, headers=None, timeout=None):
-        captured["url"] = url
-        captured["headers"] = headers
-        return _FakeResponse({"five_hour": None})
-
-    with patch("jobs.claude_usage.requests.get", side_effect=fake_get):
-        assert claude_usage.fetch("tok-123") == {"five_hour": None}
-    assert captured["url"] == claude_usage.USAGE_URL
-    assert captured["headers"]["Authorization"] == "Bearer tok-123"
-    assert captured["headers"]["anthropic-beta"] == "oauth-2025-04-20"
-
-
-def test_fetch_propagates_http_error():
-    with patch(
-        "jobs.claude_usage.requests.get",
-        return_value=_FakeResponse(error=requests.exceptions.HTTPError()),
-    ), pytest.raises(requests.exceptions.HTTPError):
-        claude_usage.fetch("tok")
-
-
-def test_fetch_propagates_non_json_body():
-    with patch(
-        "jobs.claude_usage.requests.get",
-        return_value=_FakeResponse(payload=ValueError("no json")),
-    ), pytest.raises(ValueError):
-        claude_usage.fetch("tok")
-
-
-def test_seconds_until_future_timestamp():
-    assert claude_usage._seconds_until(_RESET, _RESET_TS - 600) == 600
-
-
-def test_seconds_until_clamps_past_timestamp():
-    assert claude_usage._seconds_until(_RESET, _RESET_TS + 600) == 0
-
-
-def test_seconds_until_assumes_utc_when_naive():
-    assert claude_usage._seconds_until("2026-08-09T10:50:00", _RESET_TS - 600) == 600
-
-
-def test_seconds_until_unparseable_value():
-    assert claude_usage._seconds_until("not a timestamp", _RESET_TS) is None
-
-
-def test_seconds_until_missing_value():
-    assert claude_usage._seconds_until(None, _RESET_TS) is None
-
-
-def test_stamp_leaves_utilization_untouched():
-    # The endpoint already returns 0-100. Scaling it here would report 8700%.
-    result = claude_usage.stamp(_LIVE_SAMPLE, _RESET_TS - 600, 60, now=_RESET_TS - 600)
-    assert result["five_hour"]["utilization"] == 87.0
-    assert result["seven_day"]["utilization"] == 44.0
-    assert result["limits"][0]["percent"] == 87
-
-
-def test_stamp_adds_countdown_to_windows():
-    result = claude_usage.stamp(_LIVE_SAMPLE, _RESET_TS - 600, 60, now=_RESET_TS - 600)
-    assert result["five_hour"]["resets_in"] == 600
-
-
-def test_stamp_adds_countdown_inside_limits_list():
-    result = claude_usage.stamp(_LIVE_SAMPLE, _RESET_TS - 600, 60, now=_RESET_TS - 600)
-    assert result["limits"][0]["resets_in"] == 600
-
-
-def test_stamp_countdown_follows_now_not_fetch_time():
-    # A cached payload's utilization goes stale, but its reset time is absolute
-    # wall-clock, so the countdown has to keep ticking down regardless.
-    payload = {"five_hour": {"utilization": 87.0, "resets_at": _RESET}}
-    early = claude_usage.stamp(payload, _RESET_TS - 900, 60, now=_RESET_TS - 900)
-    late = claude_usage.stamp(payload, _RESET_TS - 900, 60, now=_RESET_TS - 300)
-    assert early["five_hour"]["resets_in"] == 900
-    assert late["five_hour"]["resets_in"] == 300
-    assert late["stale"] is True
-
-
-def test_stamp_leaves_countdown_none_when_reset_is_null():
-    payload = {"nimbus_quill": {"utilization": 0.0, "resets_at": None}}
-    result = claude_usage.stamp(payload, 1000, 60, now=1000)
-    assert result["nimbus_quill"]["resets_in"] is None
-
-
-def test_stamp_passes_unknown_and_null_fields_through():
-    result = claude_usage.stamp(_LIVE_SAMPLE, 1000, 60, now=1000)
-    assert result["member_dashboard_available"] is False
-    assert result["seven_day_opus"] is None
-    assert result["extra_usage"] == {"is_enabled": False, "utilization": None}
-
-
-def test_stamp_does_not_mutate_the_cached_payload():
-    payload = {"five_hour": {"utilization": 87.0, "resets_at": _RESET}}
-    claude_usage.stamp(payload, _RESET_TS, 60, now=_RESET_TS)
-    assert "resets_in" not in payload["five_hour"]
-
-
-def test_stamp_marks_fresh_reading():
-    assert claude_usage.stamp({}, 1000, 60, now=1030) == {
-        "available": True,
-        "stale": False,
-        "age": 30,
-    }
-
-
-def test_stamp_marks_stale_reading_past_threshold():
-    result = claude_usage.stamp({}, 1000, 60, now=1061)
-    assert result["stale"] is True
-    assert result["age"] == 61
-
-
-def test_stamp_clamps_negative_age_from_clock_skew():
-    assert claude_usage.stamp({}, 1000, 60, now=900)["age"] == 0
-
-
-def test_stamp_metadata_wins_over_colliding_payload_key():
-    assert claude_usage.stamp({"age": 999}, 1000, 60, now=1000)["age"] == 0
-
-
-def test_stamp_handles_non_dict_payload():
-    assert claude_usage.stamp(None, 1000, 60, now=1000) == {
-        "available": True,
-        "stale": False,
-        "age": 0,
-    }
-
-
-# ---------- rate limiting ----------
-
-def _reset_throttle():
-    claude_usage._throttle["seconds"] = 0.0
-    claude_usage._throttle["until"] = 0.0
-
-
-class _Headers(dict):
-    """A response carrying only the headers the backoff reads."""
-
-    def __init__(self, retry_after=None):
-        super().__init__()
-        self.headers = {} if retry_after is None else {"Retry-After": retry_after}
-        self.status_code = 429
-
-
-def test_retry_after_zero_is_not_taken_literally():
-    # The usage endpoint sends `Retry-After: 0` with its 429 — "retry immediately" from a
-    # server that is refusing to answer. Obeying it is how the job came to spend three of
-    # every four requests being rejected.
-    _reset_throttle()
-    assert claude_usage._backoff_seconds(_Headers("0")) == claude_usage.INTERVAL
-
-
-def test_a_positive_retry_after_is_honoured():
-    _reset_throttle()
-    assert claude_usage._backoff_seconds(_Headers("45")) == 45
-
-
-def test_an_absent_retry_after_falls_back_to_the_interval():
-    _reset_throttle()
-    assert claude_usage._backoff_seconds(_Headers()) == claude_usage.INTERVAL
-
-
-def test_an_unparseable_retry_after_falls_back_to_the_interval():
-    _reset_throttle()
-    assert claude_usage._backoff_seconds(_Headers("soon")) == claude_usage.INTERVAL
-
-
-def test_the_backoff_doubles_while_rejections_continue():
-    _reset_throttle()
-    claude_usage._throttle["seconds"] = claude_usage.INTERVAL
-    assert claude_usage._backoff_seconds(_Headers("0")) == claude_usage.INTERVAL * 2
-
-
-def test_the_backoff_is_capped():
-    _reset_throttle()
-    claude_usage._throttle["seconds"] = claude_usage.MAX_BACKOFF
-    assert claude_usage._backoff_seconds(_Headers("0")) == claude_usage.MAX_BACKOFF
-
-
-def test_a_stated_retry_after_is_capped_too():
-    _reset_throttle()
-    assert claude_usage._backoff_seconds(_Headers("99999")) == claude_usage.MAX_BACKOFF
-
-
-def test_a_throttled_tick_makes_no_request():
-    # The whole point: while the endpoint's rejection stands, the job publishes but does not
-    # ask. A request here is one the server has already said it will refuse.
-    _reset_throttle()
-    claude_usage._throttle["until"] = time.monotonic() + 60
-    with patch("jobs.claude_usage.requests.get") as get:
-        assert claude_usage._poll() == "rate_limited"
+def test_without_a_usable_token_nothing_is_asked() -> None:
+    live, get, _ = source()
+    live.refresh(None, ACCOUNT)
     get.assert_not_called()
 
 
-def test_a_rejection_still_publishes_the_cached_reading():
-    # A consumer cannot tell an absent entry from a dead service, so being rate limited has
-    # to look like a flagged reading rather than silence.
-    _reset_throttle()
-    claude_usage._cache["payload"] = {"five_hour": {"utilization": 87.0}}
-    claude_usage._cache["fetched_at"] = time.time()
-    claude_usage._throttle["until"] = time.monotonic() + 60
-    measurement = claude_usage.collect({})
-    assert measurement["reason"] == "rate_limited"
-    assert measurement["five_hour"]["utilization"] == 87.0
-    claude_usage._cache.clear()
+def test_a_refused_token_is_not_sent_again_but_a_new_one_is() -> None:
+    live, get, _ = source(response(401), response())
+    live.refresh("token-a", ACCOUNT)
+    live.refresh("token-a", ACCOUNT)
+    assert get.call_count == 1 and live.latest is None
+    live.refresh("token-b", ACCOUNT)
+    assert get.call_count == 2 and live.latest is not None
+    assert live.rejected is None
 
 
-def test_a_success_clears_the_backoff():
-    _reset_throttle()
-    claude_usage._throttle["seconds"] = 240.0
-    claude_usage._throttle["until"] = time.monotonic() - 1
-    with patch("jobs.claude_usage.requests.get", return_value=_FakeResponse({"five_hour": None})):
-        assert claude_usage._poll() is None
-    assert claude_usage._throttle == {"seconds": 0.0, "until": 0.0}
-    claude_usage._cache.clear()
+def refused(monkeypatch: pytest.MonkeyPatch, token: str | None = "token-a") -> Mock:  # noqa: S107 -- a placeholder
+    """Run the job once with a token the endpoint refuses, then with ``token`` in the file."""
+    live = claude_usage.LiveUsage(get=Mock(return_value=response(401)))
+    monkeypatch.setattr(claude_usage, "_live", live)
+    monkeypatch.setattr(claude_usage, "read_token", lambda: "token-a")
+    claude_usage.run(Mock())
+    monkeypatch.setattr(claude_usage, "read_token", lambda: token)
+    r = Mock()
+    claude_usage.run(r)
+    return json.loads(r.xadd.call_args.args[1]["measurement"])
 
 
-def test_a_429_arms_the_backoff():
-    _reset_throttle()
-    error = requests.exceptions.HTTPError()
-    error.response = _Headers("0")
-    with patch("jobs.claude_usage.requests.get", return_value=_FakeResponse(error=error)):
-        assert claude_usage._poll() == "http_429"
-    assert claude_usage._throttle["seconds"] == claude_usage.INTERVAL
-    assert claude_usage._throttled() is True
-    _reset_throttle()
+def old_config() -> dict[str, Any]:
+    return config(fetched=datetime.datetime.now(datetime.UTC) - datetime.timedelta(hours=2))
 
 
-def test_staleness_outlasts_the_endpoints_own_refresh_window():
-    # STALE_AFTER was 60 s against an endpoint that refreshes every 120, so a perfectly
-    # healthy reading was flagged stale for half of every cycle and the cell flickered.
-    assert claude_usage.STALE_AFTER > claude_usage.INTERVAL
+def current_config() -> dict[str, Any]:
+    """A cache fetched just now, each of its windows resetting later than the real clock says."""
+    now = datetime.datetime.now(datetime.UTC)
+    later = (now + datetime.timedelta(hours=1)).isoformat()
+    current = config(fetched=now, session_reset=later)
+    utilization = current["cachedUsageUtilization"]["utilization"]
+    for entry in (utilization["seven_day"], *utilization["limits"]):
+        entry["resets_at"] = later
+    return current
+
+
+@pytest.mark.parametrize("read", [old_config, lambda: None])
+def test_a_refused_token_is_the_reason_when_no_reading_is_current(
+    monkeypatch: pytest.MonkeyPatch, read: Any,
+) -> None:
+    monkeypatch.setattr(claude_usage, "read_config", read)
+    assert refused(monkeypatch) == {"available": False, "reason": "token_rejected"}
+
+
+def test_a_refused_token_does_not_hide_a_reading_claude_code_just_made(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(claude_usage, "read_config", current_config)
+    measurement = refused(monkeypatch)
+    assert measurement["available"] is True and measurement["stale"] is False
+
+
+def test_an_expired_token_is_not_a_refused_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(claude_usage, "read_config", old_config)
+    measurement = refused(monkeypatch, token=None)
+    assert measurement["available"] is True and measurement["stale"] is True
+
+
+def test_rate_limiting_honours_retry_after() -> None:
+    live, get, clock = source(response(429, headers={"Retry-After": "120"}), response())
+    live.refresh("token-a", ACCOUNT)
+    clock.now += 119
+    live.refresh("token-a", ACCOUNT)
+    assert get.call_count == 1
+    clock.now += 1
+    live.refresh("token-a", ACCOUNT)
+    assert get.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [requests.ConnectionError("down"), response(500), response(200, body=["not", "usage"])],
+)
+def test_a_failing_endpoint_backs_off_and_keeps_the_last_answer(failure: object) -> None:
+    live, get, clock = source(response(), failure, response())
+    live.refresh("token-a", ACCOUNT)
+    kept = live.latest
+    clock.now += claude_usage.FETCH_EVERY.total_seconds()
+    live.refresh("token-a", ACCOUNT)
+    assert live.latest is kept
+    clock.now += claude_usage.BACK_OFF.total_seconds() - 1
+    live.refresh("token-a", ACCOUNT)
+    assert get.call_count == 2
+
+
+def test_the_newer_of_the_live_answer_and_the_cache_is_published() -> None:
+    disk = config(fetched=NOW - datetime.timedelta(hours=2))
+    fresh = {"fetchedAtMs": int(NOW.timestamp() * 1000), "accountUuid": ACCOUNT, "utilization": USAGE}
+    measurement = claude_usage.build_measurement(claude_usage.newest_cache(disk, fresh), NOW)
+    assert measurement["five_hour"]["utilization"] == 6 and measurement["stale"] is False
+    older = {**fresh, "fetchedAtMs": int((NOW - datetime.timedelta(hours=3)).timestamp() * 1000)}
+    assert claude_usage.newest_cache(disk, older) is disk
+
+
+def test_a_live_answer_stands_in_for_a_missing_cache() -> None:
+    fresh = {"fetchedAtMs": int(NOW.timestamp() * 1000), "accountUuid": None, "utilization": USAGE}
+    assert claude_usage.build_measurement(claude_usage.newest_cache(None, fresh), NOW)["available"] is True
+
+
+def write_credentials(
+    path: pathlib.Path,
+    token: str = "token-a",  # noqa: S107 -- a placeholder, not a secret
+    expires: datetime.datetime | None = None,
+) -> str:
+    expires = expires or NOW + datetime.timedelta(hours=1)
+    path.write_text(json.dumps({"claudeAiOauth": {
+        "accessToken": token, "refreshToken": "never-used", "expiresAt": int(expires.timestamp() * 1000),
+    }}))
+    return str(path)
+
+
+def test_a_valid_token_is_read(tmp_path: pathlib.Path) -> None:
+    path = write_credentials(tmp_path / "c.json")
+    assert claude_usage.read_token(path, now_ms=NOW.timestamp() * 1000) == "token-a"
+
+
+def test_an_expiring_token_is_left_for_claude_code_to_refresh(tmp_path: pathlib.Path) -> None:
+    path = write_credentials(tmp_path / "c.json", expires=NOW + datetime.timedelta(seconds=30))
+    assert claude_usage.read_token(path, now_ms=NOW.timestamp() * 1000) is None
+
+
+@pytest.mark.parametrize("content", [None, "not json", "[]", '{"claudeAiOauth": {}}'])
+def test_unusable_credentials_are_no_token(tmp_path: pathlib.Path, content: str | None) -> None:
+    path = tmp_path / "c.json"
+    if content is not None:
+        path.write_text(content)
+    assert claude_usage.read_token(str(path)) is None
+
+
+def test_the_credentials_follow_the_config_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    assert claude_usage.credentials_path() == str(tmp_path / ".credentials.json")
+
+
+def test_the_token_is_never_published(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
+    live = claude_usage.LiveUsage(get=Mock(return_value=response()))
+    monkeypatch.setattr(claude_usage, "_live", live)
+    monkeypatch.setattr(claude_usage, "read_config", config)
+    monkeypatch.setattr(claude_usage, "read_token", lambda: "secret-token")
+    r = Mock()
+    claude_usage.run(r)
+    assert "secret-token" not in r.xadd.call_args.args[1]["measurement"]

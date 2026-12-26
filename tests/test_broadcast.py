@@ -1,58 +1,68 @@
-from unittest.mock import patch
+import json
+import logging
+from unittest.mock import Mock
 
 import obsws_python.error
+import pytest
 
 from jobs import broadcast
 
 
-class _Status:
-    def __init__(self, output_active):
-        self.output_active = output_active
+@pytest.fixture(autouse=True)
+def _fresh_error_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(broadcast._last_error, "message", None)
 
 
-def _client(output_active):
-    """A stand-in for obsws_python.ReqClient that answers one request."""
-    return type(
-        "Client",
-        (),
-        {
-            "get_stream_status": lambda self: _Status(output_active),
-            "disconnect": lambda self: None,
-        },
-    )()
+def published(r: Mock) -> dict:
+    args, _kwargs = r.xadd.call_args
+    assert args[0] == "broadcast"
+    return json.loads(args[1]["measurement"])
 
 
-def test_reports_a_live_broadcast():
-    with patch("jobs.broadcast.obsws_python.ReqClient", return_value=_client(True)):
-        assert broadcast.collect({}) == {"streaming": True, "obs": True}
+# The stream is named for what it carries; dot-files' broadcast widget reads "broadcast".
+def test_a_live_obs_is_published_as_broadcast(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = Mock()
+    client.get_stream_status.return_value = Mock(output_active=True)
+    monkeypatch.setattr(broadcast.obsws_python, "ReqClient", lambda **_kwargs: client)
+    r = Mock()
+    broadcast.run(r)
+    assert published(r) == {"streaming": True, "obs": True}
+    client.disconnect.assert_called_once()
 
 
-def test_reports_obs_running_but_idle():
-    with patch("jobs.broadcast.obsws_python.ReqClient", return_value=_client(False)):
-        assert broadcast.collect({}) == {"streaming": False, "obs": True}
+# A request failing after the connection opened used to skip disconnect() and leak the
+# socket, once a second.
+def test_the_connection_is_closed_when_the_request_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = Mock()
+    client.get_stream_status.side_effect = obsws_python.error.OBSSDKRequestError("GetStreamStatus", 500, "")
+    monkeypatch.setattr(broadcast.obsws_python, "ReqClient", lambda **_kwargs: client)
+    r = Mock()
+    broadcast.run(r)
+    assert published(r) == {"streaming": False, "obs": False}
+    client.disconnect.assert_called_once()
 
 
-def test_a_closed_obs_is_not_an_error():
-    with patch("jobs.broadcast.obsws_python.ReqClient", side_effect=ConnectionRefusedError):
-        assert broadcast.collect({}) == {"streaming": False, "obs": False}
+# A wrong OBS_PASSWORD raised out of the job and logged a traceback every second.
+def test_a_refusal_is_logged_once_not_every_tick(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    def refuse(**_kwargs: object) -> None:
+        raise obsws_python.error.OBSSDKError("authentication failed")
+    monkeypatch.setattr(broadcast.obsws_python, "ReqClient", refuse)
+    with caplog.at_level(logging.WARNING, logger="jobs.broadcast"):
+        for _ in range(3):
+            broadcast.run(Mock())
+    assert caplog.text.count("authentication failed") == 1
 
 
-def test_a_rejected_password_does_not_escape_the_job():
-    # An authentication failure raises OBSSDKError, which is not a socket error: it used to
-    # escape into the scheduler's blanket handler, so the stream was never written at all and
-    # the consumer could not tell a wrong password from a dead service.
-    with patch(
-        "jobs.broadcast.obsws_python.ReqClient",
-        side_effect=obsws_python.error.OBSSDKError("authentication failed"),
-    ):
-        assert broadcast.collect({"OBS_PASSWORD": "wrong"}) == {"streaming": False, "obs": False}
-
-
-def test_the_password_is_only_sent_when_one_is_configured():
-    # Passing password=None is not the same as omitting it; OBS with authentication off
-    # rejects a client that offers one.
-    with patch(
-        "jobs.broadcast.obsws_python.ReqClient", return_value=_client(False)
-    ) as request_client:
-        broadcast.collect({"OBS_PASSWORD": ""})
-    assert "password" not in request_client.call_args.kwargs
+def test_obs_closed_is_quiet_and_reported_as_not_running(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    def refused(**_kwargs: object) -> None:
+        raise ConnectionRefusedError
+    monkeypatch.setattr(broadcast.obsws_python, "ReqClient", refused)
+    r = Mock()
+    with caplog.at_level(logging.WARNING):
+        broadcast.run(r)
+    assert published(r) == {"streaming": False, "obs": False}
+    assert not caplog.text

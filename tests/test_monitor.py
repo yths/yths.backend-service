@@ -1,104 +1,88 @@
 import json
-import threading
-from unittest.mock import patch
+import pathlib
+import pkgutil
+from collections.abc import Callable
 
+import pytest
 import schedule
 
+import jobs
 import monitor
-from helper import list_streams
+from jobs import health, power_supply, updates, vpn
 
 
-class _FakeRedis:
-    def __init__(self):
-        self.calls = []
-
-    def xadd(self, stream, fields, maxlen=None, approximate=None):
-        self.calls.append((stream, json.loads(fields["measurement"]), maxlen))
+def test_absent_credentials_disable_rather_than_stop_the_service(tmp_path: pathlib.Path) -> None:
+    assert monitor.read_credentials(str(tmp_path / "missing.json")) == {}
 
 
-class _Job:
-    """The whole job contract, as a stand-in for a module."""
-
-    STREAM = "test"
-    MAXLEN = 10
-    PAYLOAD = "`x: int`"
-
-    def __init__(self, measurement=None, raises=None):
-        self.measurement = measurement
-        self.raises = raises
-        self.__name__ = "jobs.test"
-
-    def cadence(self, scheduler):
-        return scheduler.every().second
-
-    def collect(self, credentials):
-        if self.raises is not None:
-            raise self.raises
-        return self.measurement
+# A half-edited credentials file used to crash the service at start, in a restart loop.
+def test_malformed_credentials_are_reported_and_ignored(tmp_path: pathlib.Path) -> None:
+    path = tmp_path / "credentials.json"
+    path.write_text("{ not json")
+    assert monitor.read_credentials(str(path)) == {}
 
 
-def test_every_job_declares_the_whole_contract():
-    # A job missing STREAM or MAXLEN takes the scheduler down at startup, and one missing
-    # PAYLOAD publishes a stream no document describes.
-    assert list_streams.incomplete_jobs() == []
+def test_credentials_are_read(tmp_path: pathlib.Path) -> None:
+    path = tmp_path / "credentials.json"
+    path.write_text(json.dumps({"IPINFO_TOKEN": "token"}))
+    assert monitor.read_credentials(str(path)) == {"IPINFO_TOKEN": "token"}
 
 
-def test_no_two_jobs_write_the_same_stream():
-    # Two jobs on one stream interleave silently: readers see both payloads alternating and
-    # neither job is wrong on its own.
-    names = [job.STREAM for job in monitor.JOBS]
-    assert len(names) == len(set(names))
+def finish(job: Callable[..., None]) -> None:
+    """Wait for the thread ``run_threaded`` started for ``job``: it holds the job's lock."""
+    lock = monitor._job_locks[job]
+    assert lock.acquire(timeout=5)
+    lock.release()
 
 
-def test_run_job_publishes_what_collect_returned():
-    r = _FakeRedis()
-    monitor.run_job(_Job({"x": 1}), r, {})
-    assert r.calls == [("test", {"x": 1}, 10)]
+@pytest.fixture
+def registry(monkeypatch: pytest.MonkeyPatch) -> health.Registry:
+    fresh = health.Registry()
+    monkeypatch.setattr(health, "registry", fresh)
+    return fresh
 
 
-def test_a_job_returning_none_publishes_nothing():
-    # location's contract: a composite payload half-filled is worse than the ageing entry the
-    # consumer already has.
-    r = _FakeRedis()
-    monitor.run_job(_Job(None), r, {})
-    assert r.calls == []
+def test_a_job_that_returns_is_a_success(registry: health.Registry) -> None:
+    def run() -> None:
+        pass
+
+    monitor.run_threaded(run)
+    finish(run)
+    assert monitor.job_name(run) in registry.successes
 
 
-def test_a_raising_job_does_not_take_the_thread_down():
-    # One job may fail in ways it did not anticipate; the other seven streams must keep being
-    # written, so the failure is logged and contained.
-    monitor._locks.clear()
-    monitor.run_threaded(_Job(raises=RuntimeError("boom")), _FakeRedis(), {})
-    for thread in threading.enumerate():
-        if thread.name == "test":
-            thread.join(timeout=5)
-    assert not monitor._locks["test"].locked()
+# A job raising on every tick is the stall the health stream exists to show.
+def test_a_job_that_raises_is_not_a_success(registry: health.Registry, caplog: pytest.LogCaptureFixture) -> None:
+    def run() -> None:
+        raise RuntimeError("no")
+
+    monitor.run_threaded(run)
+    finish(run)
+    assert registry.successes == {}
+    assert "raised" in caplog.text
 
 
-def test_an_overrunning_job_drops_its_next_tick():
-    # A stream of current readings has nothing to gain from a queued late tick, and a job
-    # that piles up threads eventually starves the ones that are keeping up.
-    monitor._locks.clear()
-    job = _Job({"x": 1})
-    monitor._locks[job.STREAM] = threading.Lock()
-    monitor._locks[job.STREAM].acquire()
-    r = _FakeRedis()
-    monitor.run_threaded(job, r, {})
-    assert r.calls == []
+def test_a_job_is_named_after_its_stream() -> None:
+    assert monitor.job_name(vpn.run) == "vpn"
+    assert monitor.job_name(power_supply.run) == "power_supply"
+    # The one module with a second job: it must not report as the first.
+    assert monitor.job_name(power_supply.refresh_tlp) == "power_supply.refresh_tlp"
 
 
-def test_schedule_jobs_registers_every_job_at_its_own_cadence():
+def test_scheduling_a_job_tells_health_how_often_to_expect_it(registry: health.Registry) -> None:
     scheduler = schedule.Scheduler()
-    monitor.schedule_jobs(scheduler, _FakeRedis(), {})
-    assert len(scheduler.jobs) == len(monitor.JOBS)
+    monitor.every(scheduler.every(10).seconds, vpn.run, r=None)
+    monitor.every(scheduler.every().hour, updates.run, r=None)
+    monitor.every(scheduler.every().minute, power_supply.refresh_tlp)
+    assert registry.intervals == {"vpn": 10, "updates": 3600, "power_supply.refresh_tlp": 60}
+    assert len(scheduler.jobs) == 3
 
 
-def test_missing_credentials_are_not_an_error():
-    # A host with no credentials file still publishes six of the eight streams; the two that
-    # need a token report their own absence of one.
-    assert monitor.read_credentials("/nonexistent/credentials.json") == {}
-
-
-def test_malformed_credentials_are_not_an_error():
-    with patch("builtins.open", side_effect=ValueError):
-        assert monitor.read_credentials("/whatever") == {}
+# Every stream a client reads has to be in health, or a stall of its job goes unseen.
+def test_every_scheduled_job_is_registered(registry: health.Registry, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(monitor, "schedule", schedule.Scheduler())
+    monkeypatch.setattr(monitor.bluetooth, "connect", lambda: None)
+    monitor.schedule_jobs(None, {})
+    streams = {module.name for module in pkgutil.iter_modules(jobs.__path__)}
+    assert streams <= set(registry.intervals)
+    assert len(monitor.schedule.jobs) == len(registry.intervals)

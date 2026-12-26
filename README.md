@@ -1,51 +1,45 @@
 # Backend Service
 
-A metrics collector for a Linux desktop. It polls the machine — audio, bluetooth, battery,
-VPN, OBS, package updates, geolocation, Claude usage — and publishes each reading to its own
-Redis stream, so that a status bar can render live system state without doing any of the
-work that would stall it.
+A small daemon that samples the state of a Linux desktop — audio, Bluetooth batteries,
+power supply and TLP, VPN, OBS broadcasting, outstanding package updates, geolocation with
+sunrise and sunset, Claude plan usage, the value of a Scalable Capital portfolio, and the
+measurements of a Withings account — and publishes each as a Redis stream. It holds no presentation logic: status bars and dashboards
+read whichever streams they want and draw them in their own style. The qtile bar in
+[yths.dot-files](https://github.com/yths/yths.dot-files) is its main client.
 
-Nothing here knows what a colour is. The streams carry measurements and no presentation,
-which is what lets a consumer apply its own theme and lets this service be replaced without
-touching one.
+![The stream viewer: one row per stream with its size, its age and its newest measurement](docs/preview/streams.svg)
 
-## Getting Started
+Every stream, as the bundled viewer `redis_debug.py` lists them — here over staged values.
+What a client draws from them is pictured in
+[yths.dot-files](https://github.com/yths/yths.dot-files#readme), whose bar reads most of them.
+
+## Install
 
 ```bash
-git clone https://github.com/yths/yths.backend-service.git
-cd yths.backend-service
+git clone https://github.com/yths/yths.backend-service.git ~/repositories/yths.backend-service
+cd ~/repositories/yths.backend-service && ./install.sh
 ```
 
-Then follow [docs/install.md](docs/install.md): one `yay -S` line, a copied systemd unit, and
-`systemctl --user enable --now backend`. It publishes to a local Redis on database 1 by
-default.
+That is the whole install on Arch Linux: packages, the valkey server, credentials, the
+systemd user unit and the pacman hook. `./install.sh --dry-run` prints what it would do and
+stops; `--help` lists the rest. Re-run it after a `git pull` to apply an update.
+[docs/install.md](docs/install.md) has the same steps by hand, for other distributions.
 
-To see what it is publishing, `python helper/inspect_redis.py`.
+## Dependencies
 
-## What It Needs
-
-- **Redis or Valkey.** Without it the service exits at startup rather than collecting
-  readings nobody can read.
-- **An [IPinfo](https://ipinfo.io/) token**, for the geolocation job — which also provides
-  the sunrise and sunset times a consumer needs to switch itself between light and dark.
-  Everything else works without configuration; each job reports its own missing credential
-  rather than failing.
-
-## Who Reads It
-
-Anything that can run `XREVRANGE <stream> + - COUNT 1` and decode a JSON field. The reference
-consumer is the qtile bar in
-[yths.dot-files](https://github.com/yths/yths.dot-files), which is where the stream contract
-came from, but nothing here is written for it in particular.
+- An [IPinfo](https://ipinfo.io/) access token, without which the `location` stream stays
+  empty — and with it the sunrise and sunset times clients switch light and dark themes on.
+  The installer asks for it.
+- Everything else the streams read is optional and degrades to an empty or default value:
+  PipeWire or PulseAudio, BlueZ, TLP, NordVPN, OBS, the Scalable CLI. [setup.toml](setup.toml)
+  lists which stream each one feeds.
 
 ## Documentation
 
-- [docs/architecture.md](docs/architecture.md) — how a reading gets from the machine to a bar, and where the boundaries are
-- [docs/install.md](docs/install.md) — installation, configuration, credentials, the pacman hook
-- [docs/notes.md](docs/notes.md) — the stream schemas, and the reasoning behind the parts that are not obvious
-- [docs/dependencies.md](docs/dependencies.md) — generated: every import mapped to the Arch package providing it
-- [docs/tips.md](docs/tips.md) — recipes for inspecting streams and debugging a job
-- [docs/issues.md](docs/issues.md) — open and closed work
+- [docs/install.md](docs/install.md) — the installation one step at a time, and configuration
+- [docs/notes.md](docs/notes.md) — the stream schemas and how the service is put together
+- [docs/tips.md](docs/tips.md) — recipes for inspecting streams and debugging jobs
+- [docs/issues.md](docs/issues.md) — open work
 - [docs/style.md](docs/style.md) — how these documents are written
 
 Changing anything here: [CONTRIBUTING.md](CONTRIBUTING.md).

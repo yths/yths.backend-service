@@ -1,153 +1,164 @@
-"""Run the collection jobs on their own cadences and publish what they return.
+#!/usr/bin/env python3
+"""Run every job in ``jobs/`` on its own schedule, publishing to Redis until interrupted.
 
-This file is the scheduler and nothing else. What each stream contains, how often it is
-written and how a failure degrades are decisions that belong to the job that owns the
-stream, and live one per file under `jobs/`; adding a stream here is one import and one row
-in `JOBS`.
+Configured through environment variables (``BACKEND_REDIS_*``, ``BACKEND_OBS_*``), which the
+systemd unit reads from ``~/.config/backend.env``, and through ``~/.config/credentials.json``
+for the secrets. Both are described in docs/install.md.
 """
 
+import datetime
 import json
 import logging
 import os
 import sys
 import threading
 import time
-import types
+from collections.abc import Callable
+from typing import Any
 
-import redis.exceptions
+import gi.repository.GLib
+import redis
 import schedule
 
-import jobs.audio
-import jobs.bluetooth
-import jobs.broadcast
-import jobs.claude_usage
-import jobs.location
-import jobs.power_supply
-import jobs.updates
-import jobs.vpn
-import shared.publish
-
-#: Every collection job. Order is not load-bearing: each writes its own stream and no job
-#: reads another's, so they are listed alphabetically.
-JOBS: tuple[types.ModuleType, ...] = (
-    jobs.audio,
-    jobs.bluetooth,
-    jobs.broadcast,
-    jobs.claude_usage,
-    jobs.location,
-    jobs.power_supply,
-    jobs.updates,
-    jobs.vpn,
+from jobs import (
+    audio,
+    backlight,
+    bluetooth,
+    broadcast,
+    claude_usage,
+    health,
+    location,
+    portfolio,
+    power_supply,
+    updates,
+    vpn,
+    withings,
 )
+
+logger = logging.getLogger("monitor")
 
 CREDENTIALS_PATH = os.path.expanduser("~/.config/credentials.json")
 
-logger = logging.getLogger("backend")
-
-#: One lock per job, so a job that overruns skips its next tick instead of overlapping with
-#: itself. Created on first use rather than declared, so a new job needs no entry here.
-_locks: dict[str, threading.Lock] = {}
+_job_locks: dict[Callable[..., None], threading.Lock] = {}
 
 
-def read_credentials(path: str = CREDENTIALS_PATH) -> dict[str, str]:
-    """The API tokens and passwords the jobs need, or an empty mapping.
-
-    A missing or malformed file is not an error: the jobs that need a credential report
-    their own absence of one, and the rest have nothing to read here.
-    """
-    try:
-        with open(path) as input_handle:
-            credentials = json.load(input_handle)
-    except (OSError, ValueError):
-        logger.info("no credentials at %s; jobs that need one will say so", path)
-        return {}
-    return credentials if isinstance(credentials, dict) else {}
-
-
-def run_job(job: types.ModuleType, r: redis.Redis, credentials: dict[str, str]) -> None:
-    """Collect one measurement and publish it. A job returning ``None`` publishes nothing."""
-    measurement = job.collect(credentials)
-    if measurement is not None:
-        shared.publish.publish(r, job.STREAM, measurement, maxlen=job.MAXLEN)
-
-
-def run_threaded(job: types.ModuleType, r: redis.Redis, credentials: dict[str, str]) -> None:
-    """Dispatch ``job`` on a daemon thread, dropping the tick if it is still running.
-
-    Every job talks to something that can stall -- a DBus daemon, a subprocess, an HTTP
-    endpoint -- so running them on the scheduler's own thread would let the slowest one set
-    the cadence of all the others. Dropping rather than queueing is the right choice for a
-    stream of current readings: a tick that is already late has nothing left to say.
-    """
-    lock = _locks.setdefault(job.STREAM, threading.Lock())
+def run_threaded(job: Callable[..., None], *args: Any, **kwargs: Any) -> None:
+    """Dispatch ``job`` in a daemon thread. If the previous run of the same job is still in
+    flight, drop this tick -- a slow job can neither pile up threads nor delay the others."""
+    lock = _job_locks.setdefault(job, threading.Lock())
     if not lock.acquire(blocking=False):
-        logger.info("%s: skipping this tick, the previous one is still running", job.STREAM)
+        logger.info("skipping %s: previous run still in flight", job.__module__)
         return
 
     def target() -> None:
         try:
-            run_job(job, r, credentials)
+            job(*args, **kwargs)
         except Exception:
-            # A job may fail in ways it did not anticipate; what must not happen is that it
-            # takes the scheduler thread, or the other seven streams, down with it. The
-            # traceback is logged in full rather than swallowed.
-            logger.exception("%s: job raised", job.STREAM)
+            # The scheduler must outlive any one job; the traceback goes to the journal.
+            logger.exception("%s raised", job.__module__)
+        else:
+            health.registry.succeeded(job_name(job))
         finally:
             lock.release()
 
-    threading.Thread(target=target, daemon=True, name=job.STREAM).start()
+    threading.Thread(target=target, daemon=True, name=job.__module__).start()
 
 
-def schedule_jobs(
-    scheduler: schedule.Scheduler, r: redis.Redis, credentials: dict[str, str]
-) -> schedule.Scheduler:
-    """Register every job with ``scheduler`` at the cadence the job itself declares."""
-    for job in JOBS:
-        job.cadence(scheduler).do(run_threaded, job=job, r=r, credentials=credentials)
-    return scheduler
+def job_name(job: Callable[..., None]) -> str:
+    """What ``job`` is called in the ``health`` stream: the stream it writes, and the function
+    as well where a module has a second job beside ``run``."""
+    stream = job.__module__.rpartition(".")[2]
+    return stream if job.__name__ == "run" else f"{stream}.{job.__name__}"
 
 
-def serve(scheduler: schedule.Scheduler) -> int:
-    """Run the scheduler until interrupted.
+def every(when: schedule.Job, job: Callable[..., None], **kwargs: Any) -> None:
+    """Schedule ``job`` at ``when``, and tell the ``health`` stream how often to expect it."""
+    scheduled = when.do(run_threaded, job, **kwargs)
+    interval = datetime.timedelta(**{scheduled.unit: scheduled.interval})
+    health.registry.expect(job_name(job), interval.total_seconds())
 
-    Every job runs once at startup rather than at its first due time, so a consumer that
-    starts with the service does not spend an hour with an empty `updates` stream.
-    """
-    scheduler.run_all()
+
+def connect_redis() -> redis.Redis:
+    return redis.Redis(
+        host=os.environ.get("BACKEND_REDIS_HOST", "localhost"),
+        port=int(os.environ.get("BACKEND_REDIS_PORT", "6379")),
+        db=int(os.environ.get("BACKEND_REDIS_DB", "1")),
+        socket_timeout=5,
+        socket_connect_timeout=2,
+    )
+
+
+def read_credentials(path: str = CREDENTIALS_PATH) -> dict[str, str]:
+    """The credentials file as a dict; empty when it is absent, so every job that needs a
+    secret degrades instead of the service refusing to start."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            credentials = json.load(handle)
+    except FileNotFoundError:
+        logger.warning("no %s; the location job is disabled", path)
+        return {}
+    except (OSError, ValueError) as error:
+        logger.error("cannot read %s, running without credentials: %s", path, error)
+        return {}
+    if not isinstance(credentials, dict):
+        logger.error("%s is not a JSON object, running without credentials", path)
+        return {}
+    return credentials
+
+
+def schedule_jobs(r: redis.Redis, credentials: dict[str, str]) -> None:
+    try:
+        manager = bluetooth.connect()
+    except gi.repository.GLib.Error as error:
+        logger.warning("no system D-Bus for BlueZ, the bluetooth job is disabled: %s", error)
+    else:
+        every(schedule.every().second, bluetooth.run, r=r, manager=manager)
+
+    every(schedule.every().second, power_supply.run, r=r)
+    every(schedule.every().minute, power_supply.refresh_tlp)
+    every(schedule.every().second, backlight.run, r=r)
+    every(schedule.every().second, audio.run, r=r)
+    every(schedule.every().second, broadcast.run, r=r, password=credentials.get("OBS_PASSWORD") or None)
+    every(schedule.every(10).seconds, vpn.run, r=r)
+    # Often, to see the network change; it asks the two APIs only then, and once an hour.
+    every(schedule.every(10).seconds, location.run, r=r, token=credentials.get("IPINFO_TOKEN"))
+    every(schedule.every(30).seconds, claude_usage.run, r=r)
+    every(schedule.every(5).minutes, portfolio.run, r=r)
+    every(schedule.every().hour, updates.run, r=r)
+    # As often as Withings wants an account asked, and no oftener: one request a run.
+    every(
+        schedule.every(10).minutes,
+        withings.run,
+        r=r,
+        client_id=credentials.get("WITHINGS_CLIENT_ID"),
+        client_secret=credentials.get("WITHINGS_CLIENT_SECRET"),
+    )
+    every(schedule.every(10).seconds, health.run, r=r)
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+    r = connect_redis()
+    try:
+        r.ping()
+    except redis.exceptions.ConnectionError as error:
+        # systemd restarts the unit, so a Redis that is still starting is retried.
+        logger.error("cannot reach Redis: %s", error)
+        return 1
+
+    schedule_jobs(r, read_credentials())
+    schedule.run_all()
     try:
         while True:
             try:
-                scheduler.run_pending()
+                schedule.run_pending()
             except Exception:
-                # Same reasoning as in run_threaded, one level up: the loop is the service.
                 logger.exception("scheduler tick failed")
             time.sleep(1)
     except KeyboardInterrupt:
         logger.info("shutting down")
     return 0
-
-
-def main() -> int:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
-    # The OBS client logs a stack trace at every failed connection attempt, which is the
-    # normal state of affairs while OBS is closed.
-    logging.getLogger("obsws_python").setLevel(logging.CRITICAL)
-
-    r = shared.publish.connect()
-    try:
-        r.ping()
-    except redis.exceptions.ConnectionError:
-        logger.error(
-            "redis is unreachable at %s:%s; nothing can be published",
-            shared.publish.HOST,
-            shared.publish.PORT,
-        )
-        return 1
-
-    return serve(schedule_jobs(schedule.default_scheduler, r, read_credentials()))
 
 
 if __name__ == "__main__":

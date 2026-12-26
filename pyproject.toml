@@ -1,9 +1,9 @@
-# Tool configuration only. Nothing installs this repository as a package -- the systemd unit
-# runs `monitor.py` out of the clone, and every dependency comes from `yay -S` -- so there is
-# deliberately no [project] and no [build-system] table. See docs/dependencies.md.
+# Tool configuration only. This service runs from its clone under the system Python, with
+# its dependencies installed as Arch packages from setup.toml; nothing installs it as a
+# Python package, so there is deliberately no [project] and no [build-system] table.
 
 [tool.ruff]
-line-length = 100
+line-length = 120
 target-version = "py313"
 
 [tool.ruff.lint]
@@ -28,45 +28,54 @@ select = [
     "ANN",  # type annotations
 ]
 ignore = [
-    "PLR2004",  # thresholds such as `>= 1000` read better inline than as constants
+    "PLR2004",  # thresholds such as `>= 90` read better inline than as constants
     "S603",     # see the note below
-    "S607",     # pactl, nordvpn and runuser are invoked by name, not by absolute path
+    "S607",     # pactl, nordvpn, yay and tlp-stat are invoked by name, not absolute path
+    "RUF001",   # redis_debug.py draws an ellipsis and an em dash on purpose
+    "RUF002",
+    "RUF003",
     "ANN401",   # `Any` is honest at the JSON and D-Bus boundaries
 ]
 
 # S603 flags every `subprocess` call that does NOT use a shell and asks you to confirm the
-# input is trusted -- it cannot be satisfied by any code change. Audited: every call in this
-# repository goes through shared/subprocess_safe.py, passes a list argv, and interpolates
-# nothing. The rules that catch the hazards S603 gestures at stay on: S602 (shell=True) and
-# S604/S605 (shell injection).
+# input is trusted -- no code change can satisfy it. Audited: every call site goes through
+# subprocess_safe.run with a literal list argv, and none passes `shell=True`. The rules that
+# catch the hazards S603 gestures at stay on: S602 (shell=True) and S604/S605.
 
-[tool.ruff.lint.pylint]
-# `helper/inspect_redis.py:peek` dispatches on the redis key type with one `return` per type,
-# which reads better than nesting; the default of 6 is tuned for branching business logic.
-max-returns = 12
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-# Quiet by default: the gate prints one line per check, and a wall of dots buries it.
-addopts = "--quiet --no-header"
+[tool.ruff.lint.isort]
+# Repository-root modules are imported by bare name, so ruff cannot tell them from
+# third-party packages without being told.
+known-first-party = [
+    "jobs",
+    "monitor",
+    "subprocess_safe",
+    "update_count",
+    "redis_debug",
+    "capture_preview",
+    "backfill_portfolio",
+    "backfill_withings",
+    "stream_rebuild",
+    "withings_login",
+    "pacman_post_transaction",
+]
 
 [tool.ruff.lint.per-file-ignores]
-# The scheduler and the job wrapper must survive a failure they cannot enumerate: a job may
-# fail in any way its target can fail -- a D-Bus daemon restarting, a subprocess dying, an
-# endpoint answering in a new shape -- and narrowing the catch would let one broken job take
-# the other seven streams down with it. Nothing is swallowed: the traceback is logged in
-# full, and the stream it belongs to is named.
+# The scheduler has to outlive a failure it cannot enumerate: a job is arbitrary code against
+# D-Bus, sockets and subprocesses. Nothing is swallowed -- the traceback goes to the journal
+# with logger.exception, which is the substance BLE001 protects.
 "monitor.py" = ["BLE001"]
-# S606 flags `os.execvp`. The argv is fixed and the only interpolated value is a local
-# account name read from the passwd database; dropping privileges is the whole point of the
-# call, and there is no lower-privilege way to make it.
-"helper/pacman_post_transaction.py" = ["S606"]
-# The BlueZ proxy is process-wide by nature -- it is a connection to a system daemon, and
-# rebuilding it per call would undo the reason it is cached. PLW0603 is right that a global
-# is usually a smell, and wrong about the case where the state genuinely is the process's.
-"jobs/bluetooth.py" = ["PLW0603"]
-# S101 flags `assert`, which is how a test states its expectation -- the rule exists because
-# asserts vanish under `python -O`, which is not how pytest runs. SLF001 flags reaching into
-# a module's private helpers, which is what a unit test does; routing every one through a
-# public wrapper that exists only for the test would be worse than the rule it satisfies.
-"tests/*" = ["S101", "SLF001", "ANN"]
+# disconnect() on a connection that has already failed can raise whatever the websocket
+# library's teardown raises; there is nothing to do about any of it but move on.
+"jobs/broadcast.py" = ["BLE001"]
+# The pacman hook runs as root and has to drop to a regular user before calling yay and
+# checkupdates, which both refuse root. os.execvp of `runuser` with a fixed argv is that drop.
+"pacman_post_transaction.py" = ["S606"]
+# S101 flags `assert`, which is how a test states its expectation. SLF001 flags reaching
+# into a module's private helpers, which is what a unit test does. S106 flags any literal
+# passed as `token=` or `password=`; in a test that literal is the point, and never a secret.
+"tests/*" = ["S101", "SLF001", "S106"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "--quiet --no-header"

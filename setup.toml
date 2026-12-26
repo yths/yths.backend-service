@@ -1,0 +1,40 @@
+# What ./install.sh installs. Arch packages, installed with yay because two of them are in
+# the AUR. Grouped by what stops working without them, so a group you do not want can be
+# emptied whole.
+
+[packages]
+# The service itself. valkey is the Redis server the streams live in; the python-* packages
+# are what monitor.py imports. Without any one of them the service exits at start.
+# python-schedule and python-obsws come from the AUR.
+runtime = [
+    "valkey",
+    "python-redis",
+    "python-requests",
+    "python-schedule",
+    "python-gobject",
+    "python-obsws",
+]
+
+# The pacman hook that refreshes the `updates` stream after every transaction, instead of
+# up to an hour later. checkupdates is in pacman-contrib. ./install.sh --skip-hook leaves
+# both the package and the hook out.
+hook = ["pacman-contrib"]
+
+# Needed only to change this repository, not to run it. ./install.sh --dev installs them
+# and arms the pre-commit gate; see CONTRIBUTING.md.
+development = [
+    "ruff",           # the gate's linter
+    "python-pytest",  # the gate's tests
+    "python-rich",    # redis_debug.py, the live stream viewer, and its tests
+]
+
+# Never installed by ./install.sh: each is read when present and its stream degrades without
+# it. Listed so the reason a stream stays empty is findable.
+#
+#   libpulse      pactl, for `audio` (any PipeWire or PulseAudio desktop has it)
+#   bluez         the BlueZ daemon, for `bluetooth`
+#   tlp           the power profile in `power_supply`
+#   nordvpn-bin   country and city in `vpn` (AUR)
+#   obs-studio    `broadcast`, with its WebSocket server enabled
+#   sc            `portfolio`: the Scalable CLI, a release binary and a login that no
+#                 package provides; docs/install.md, step 7

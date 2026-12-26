@@ -1,34 +1,27 @@
-"""Publish the number of outstanding system package updates."""
+"""The number of outstanding package updates.
+
+The counting lives in ``update_count.py`` at the repository root, because the pacman hook
+installs it to /usr/local/bin on its own; this module only publishes the result.
+"""
 
 import logging
-from typing import Any
 
-import schedule
+import redis
 
-import shared.publish
-import shared.update_count
+import update_count
+from jobs import publish
 
 logger = logging.getLogger(__name__)
 
-STREAM = "updates"
-MAXLEN = shared.publish.DEFAULT_MAXLEN
-PAYLOAD = "`outstanding_updates: int`"
 
-
-def cadence(scheduler: schedule.Scheduler) -> schedule.Job:
-    """Hourly, because the answer only changes when a mirror does.
-
-    The count also moves the moment a transaction finishes, which no interval can catch;
-    `helper/pacman_post_transaction.py` publishes to this same stream from a pacman hook so
-    the consumer does not show a stale number for the rest of the hour.
-    """
-    return scheduler.every().hour
-
-
-def collect(credentials: dict[str, str]) -> dict[str, Any]:
+def run(r: redis.Redis) -> None:
+    # None is "not known". A 0 here would tell a client the system is up to date.
+    outstanding: int | None = None
     try:
-        outstanding = shared.update_count.count_outstanding_updates()
-    except OSError:
-        logger.exception("could not identify the distribution")
-        outstanding = 0
-    return {"outstanding_updates": outstanding}
+        outstanding = update_count.count_outstanding_updates()
+    except OSError as error:
+        # /etc/os-release is unreadable.
+        logger.warning("updates: cannot identify the distribution: %s", error)
+    except update_count.UncountableError as error:
+        logger.warning("updates: cannot be counted: %s", error)
+    publish(r, "updates", {"outstanding_updates": outstanding})

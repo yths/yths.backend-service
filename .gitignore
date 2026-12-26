@@ -1,6 +1,5 @@
-# This repository ships no Python packaging — no sdist, no wheel, no virtualenv. What follows
-# is only what this tree actually produces. It replaced GitHub's Python template, of which
-# nearly every rule could never have matched anything here.
+# Only what this tree actually produces. It runs from the clone under the system Python, so
+# there is no packaging output, virtualenv or build directory to ignore.
 
 ### Python bytecode ###
 __pycache__/
@@ -10,7 +9,12 @@ __pycache__/
 .ruff_cache/
 .pytest_cache/
 
-### Local configuration, never source ###
-# The credentials the jobs read live in ~/.config/credentials.json, not here; this covers a
-# copy made in the clone by mistake. credentials.template.json is tracked and holds no values.
+### Claude Code session state ###
+.claude/
+
+### Secrets, should one be created here by mistake ###
+# The service reads ~/.config/credentials.json; a filled-in copy beside the template must
+# never be committed.
 credentials.json
+.env
+backend.env
