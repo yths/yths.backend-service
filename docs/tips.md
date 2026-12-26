@@ -1,50 +1,87 @@
 # Tips
 
-## Inspect Live Streams with `redis_debug.py`
-
-A live TUI lists every key in the configured Redis DB, refreshing once per second. Streams show length, age of the newest entry, and a preview of the latest payload — useful for verifying that the service is publishing what you expect.
+## Watch the Streams Live
 
 ```bash
-python3 redis_debug.py
+python helper/inspect_redis.py
 ```
 
-Keybindings:
+A full-screen table of every key in the database, refreshed once a second: length, age of the
+newest entry, and a preview of that entry's payload decoded the way a consumer decodes it.
+This is the fastest way to answer "is the bar wrong, or is the backend?" — if the payload is
+right here, the problem is downstream.
 
-* `q` (or `Ctrl+C`) — quit
-* `?` / `h` — toggle the help panel
+- `q` (or `Ctrl+C`) — quit
+- `?` / `h` — toggle the help panel
 
-The tool honours the same `BACKEND_REDIS_*` environment variables as the service.
+It honours the same `BACKEND_REDIS_*` variables as the service.
+
+## Read One Stream Without the TUI
+
+```bash
+redis-cli -n 1 XREVRANGE audio + - COUNT 1
+```
+
+That is exactly what a consumer does. `XLEN audio` says how many entries are being kept.
+
+## Run a Job by Hand
+
+Every job is importable and takes only its credentials, so a misbehaving one can be run in
+isolation without touching Redis:
+
+```bash
+python -c 'import jobs.audio, json; print(json.dumps(jobs.audio.collect({}), indent=2))'
+```
+
+What it prints is exactly what would have been published. For a job that needs a credential,
+pass it in the dictionary rather than editing `~/.config/credentials.json`.
 
 ## Refresh the Updates Count On Demand
 
-Outside of the hourly tick and the pacman hook, you can force-refresh the updates count by running the hook script directly as your user:
-
 ```bash
-python3 pacman_post_transaction.py
+python helper/pacman_post_transaction.py
 ```
 
-This is the fastest way to verify that `checkupdates` and `yay -Qua` are wired up correctly without waiting for the next pacman transaction.
+Publishes the count immediately, outside the hourly tick and without a pacman transaction.
+This is also how to check that `checkupdates` and `yay -Qua` are wired up correctly.
 
 ## Test the OBS Connection
 
-If the `stream` widget on the client side stays at `obs: false`, the service is unable to reach OBS WebSocket. Common causes:
+If the `broadcast` stream stays at `obs: false`, the service cannot reach OBS WebSocket.
+Common causes:
 
-* OBS isn't running, or the WebSocket plugin isn't enabled.
-* `BACKEND_OBS_HOST` / `BACKEND_OBS_PORT` point at the wrong endpoint.
-* `OBS_PASSWORD` in `~/.config/credentials.json` doesn't match OBS WebSocket's configured password (an empty string disables auth on both sides).
+- OBS is not running, or the WebSocket plugin is not enabled.
+- `BACKEND_OBS_HOST` / `BACKEND_OBS_PORT` point at the wrong endpoint.
+- `OBS_PASSWORD` in `~/.config/credentials.json` does not match OBS WebSocket's configured
+  password. An empty string means "no authentication" and must be empty on both sides.
 
-Tail the journal for the service to see the OBS error message:
+The journal says which:
 
 ```bash
 journalctl --user -u backend -f
 ```
 
-## Reset a Stream Without Restarting
+Every log line is tagged with the job that emitted it, so `jobs.broadcast` filters to this
+one.
 
-Streams are capped at ~86 400 entries, but you can clear one explicitly if you want a clean slate (e.g. after fixing a misbehaving job):
+## Reset a Stream
 
 ```bash
 redis-cli -n 1 DEL bluetooth
 ```
 
-The next tick of the relevant job will recreate the stream with a fresh first entry.
+The next tick of that job recreates the stream with a fresh first entry. Deleting a stream is
+also how to clear one left behind by a rename — nothing removes the old key when a job starts
+publishing under a new name.
+
+## Change What a Job Costs
+
+Each job declares its own cadence, in the module that owns the stream:
+
+```python
+def cadence(scheduler: schedule.Scheduler) -> schedule.Job:
+    return scheduler.every(10).seconds
+```
+
+Editing that line is the whole change; `monitor.py` reads it and `docs/notes.md` regenerates
+from it via `python helper/gendocs.py`.

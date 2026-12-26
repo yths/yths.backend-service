@@ -1,16 +1,20 @@
 [Unit]
 Description=System metrics backend service
+Documentation=https://github.com/yths/yths.backend-service
+# The rate limit belongs in [Unit], not [Service]: systemd ignores it here with a warning,
+# so five failed starts in two minutes used to be an unbounded restart loop.
+StartLimitIntervalSec=120
+StartLimitBurst=5
 
 [Service]
 WorkingDirectory=%h/repositories/yths.backend-service
 EnvironmentFile=-%h/.config/backend.env
 ExecStart=python3 %h/repositories/yths.backend-service/monitor.py
 Type=simple
+# monitor.py returns cleanly on SIGINT, so the streams are not cut mid-write.
 KillSignal=SIGINT
 Restart=on-failure
 RestartSec=8s
-StartLimitIntervalSec=120
-StartLimitBurst=5
 
 [Install]
 WantedBy=default.target

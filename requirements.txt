@@ -1,6 +1,0 @@
-redis
-requests
-schedule
-obsws-python
-rich
-PyGObject

@@ -1,7 +1,7 @@
 import subprocess
 import time
 
-import subprocess_safe
+from shared import subprocess_safe
 
 
 def test_happy_path_captures_stdout():

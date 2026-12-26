@@ -3,7 +3,6 @@ from unittest.mock import patch
 
 import pacman_post_transaction
 
-
 _PwEntry = namedtuple("PwEntry", ["pw_name", "pw_uid", "pw_gid", "pw_shell"])
 
 

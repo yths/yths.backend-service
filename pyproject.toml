@@ -1,21 +1,72 @@
-[project]
-name = "backend-service"
-version = "0.1.0"
-description = "A system monitor and statistics collector and visualizer."
-readme = "README.md"
-requires-python = ">=3.13"
-dependencies = [
-    "redis",
-    "requests",
-    "schedule",
-    "obsws-python",
-    "rich",
-    "PyGObject",
+# Tool configuration only. Nothing installs this repository as a package -- the systemd unit
+# runs `monitor.py` out of the clone, and every dependency comes from `yay -S` -- so there is
+# deliberately no [project] and no [build-system] table. See docs/dependencies.md.
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = [
+    "F",    # pyflakes
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "I",    # import sorting
+    "UP",   # pyupgrade
+    "B",    # bugbear
+    "BLE",  # blind except
+    "SIM",  # simplify
+    "C4",   # comprehensions
+    "RUF",  # ruff-specific
+    "DTZ",  # naive datetimes
+    "PL",   # pylint
+    "S",    # bandit
+    "RET",  # return statements
+    "PIE",  # misc lints
+    "LOG",  # logging defects
+    "G",    # logging format
+    "ANN",  # type annotations
+]
+ignore = [
+    "PLR2004",  # thresholds such as `>= 1000` read better inline than as constants
+    "S603",     # see the note below
+    "S607",     # pactl, nordvpn and runuser are invoked by name, not by absolute path
+    "ANN401",   # `Any` is honest at the JSON and D-Bus boundaries
 ]
 
-[project.optional-dependencies]
-dev = ["pytest"]
+# S603 flags every `subprocess` call that does NOT use a shell and asks you to confirm the
+# input is trusted -- it cannot be satisfied by any code change. Audited: every call in this
+# repository goes through shared/subprocess_safe.py, passes a list argv, and interpolates
+# nothing. The rules that catch the hazards S603 gestures at stay on: S602 (shell=True) and
+# S604/S605 (shell injection).
+
+[tool.ruff.lint.pylint]
+# `helper/inspect_redis.py:peek` dispatches on the redis key type with one `return` per type,
+# which reads better than nesting; the default of 6 is tuned for branching business logic.
+max-returns = 12
 
 [tool.pytest.ini_options]
-pythonpath = ["."]
 testpaths = ["tests"]
+# Quiet by default: the gate prints one line per check, and a wall of dots buries it.
+addopts = "--quiet --no-header"
+
+[tool.ruff.lint.per-file-ignores]
+# The scheduler and the job wrapper must survive a failure they cannot enumerate: a job may
+# fail in any way its target can fail -- a D-Bus daemon restarting, a subprocess dying, an
+# endpoint answering in a new shape -- and narrowing the catch would let one broken job take
+# the other seven streams down with it. Nothing is swallowed: the traceback is logged in
+# full, and the stream it belongs to is named.
+"monitor.py" = ["BLE001"]
+# S606 flags `os.execvp`. The argv is fixed and the only interpolated value is a local
+# account name read from the passwd database; dropping privileges is the whole point of the
+# call, and there is no lower-privilege way to make it.
+"helper/pacman_post_transaction.py" = ["S606"]
+# The BlueZ proxy is process-wide by nature -- it is a connection to a system daemon, and
+# rebuilding it per call would undo the reason it is cached. PLW0603 is right that a global
+# is usually a smell, and wrong about the case where the state genuinely is the process's.
+"jobs/bluetooth.py" = ["PLW0603"]
+# S101 flags `assert`, which is how a test states its expectation -- the rule exists because
+# asserts vanish under `python -O`, which is not how pytest runs. SLF001 flags reaching into
+# a module's private helpers, which is what a unit test does; routing every one through a
+# public wrapper that exists only for the test would be worse than the rule it satisfies.
+"tests/*" = ["S101", "SLF001", "ANN"]
