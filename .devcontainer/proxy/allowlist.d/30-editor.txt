@@ -1,0 +1,10 @@
+# Hosts VS Code needs to install extensions inside the container.
+# A leading dot matches every subdomain; it is used only where the editor
+# downloads from a per-publisher subdomain.
+
+# Extension search and metadata
+marketplace.visualstudio.com
+# Extension packages, one subdomain per publisher
+.gallerycdn.vsassets.io
+# Extension packages, fallback location, one subdomain per publisher
+.gallery.vsassets.io

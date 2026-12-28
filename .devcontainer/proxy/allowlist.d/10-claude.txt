@@ -1,0 +1,19 @@
+# Hosts Claude Code needs. One hostname per line; an entry matches that exact
+# hostname only. Changes take effect after the proxy image is rebuilt.
+
+# Model API requests
+api.anthropic.com
+# Subscription sign-in
+claude.ai
+# Subscription sign-in
+claude.com
+# Sign-in and account authorisation
+platform.claude.com
+
+# Optional. Remove the leading "# " from a hostname to enable it.
+# In-product documentation lookups
+# code.claude.com
+# Remote MCP connectors
+# mcp-proxy.anthropic.com
+# Native installer and updates (not used: Claude Code is installed from npm)
+# downloads.claude.ai

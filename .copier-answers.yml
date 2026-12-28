@@ -1,0 +1,12 @@
+# Written by Copier. Do not edit by hand; run `copier update` instead.
+_commit: v0.7.1
+_src_path: git@github.com:yths/yths.development-environment.git
+agents:
+- claude
+context: personal
+github_access: true
+project_slug: backend-service
+python_version: 3.14.11
+stack: python
+test_command: uv run --locked pytest -q
+web_fetch: true
