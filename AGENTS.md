@@ -4,7 +4,7 @@ This file is read by every coding agent used in this repository.
 
 ## Project
 
-<!-- Describe in two or three sentences what this project does and how it is laid out. -->
+A daemon that samples a Linux desktop and a few web accounts and publishes each as a Redis stream. `monitor.py` schedules the modules in `jobs/`, one per stream; `docs/notes.md` has the layout and the stream contract.
 
 ## How to work
 
@@ -43,6 +43,11 @@ Quality gates are recipes in the `justfile`; `just --list` shows them all:
 Other facts:
 
 - Tests must not call external services. Use local fakes or fixtures.
-- Security tooling: <!-- the commands for secret scanning, static analysis and dependency audit, or "none" -->
-- Documentation: <!-- where the docs, decision records and changelog live, or "none" -->
-- Conventions: <!-- the coding conventions that the linter does not enforce -->
+- Security tooling: static analysis is ruff's `S` rules in `just lint`; secret scanning and dependency audit: none
+- Documentation: `docs/`, written as `docs/style.md` says; decisions are explained in `docs/notes.md`; changelog: none
+- Conventions:
+  - Stream names and payload keys are a contract with clients outside this repository: do not rename or remove one without asking.
+  - The service and the pacman hook run under the system Python with the Arch packages in `setup.toml`, never in `.venv`. A new runtime dependency goes there and into `pyproject.toml`.
+  - `pacman_post_transaction.py`, `update_count.py` and `subprocess_safe.py` stay at the root and import only each other, `redis` and the standard library: `install.sh` copies them flat into `/usr/local/bin`.
+  - External commands go through `subprocess_safe.run`; entries are published through `jobs.publish`.
+  - Comments say why the code is the way it is, not when or how it got that way.

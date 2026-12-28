@@ -1,49 +1,57 @@
 # Backend Service
 
-A small daemon that samples the state of a Linux desktop — audio, Bluetooth batteries,
-power supply and TLP, VPN, OBS broadcasting, outstanding package updates, geolocation with
-sunrise and sunset, Claude plan usage, the value of a Scalable Capital portfolio, and the
-measurements of a Withings account — and publishes each as a Redis stream. It holds no presentation logic: status bars and dashboards
-read whichever streams they want and draw them in their own style. The qtile bar in
-[yths.dot-files](https://github.com/yths/yths.dot-files) is its main client.
+Backend Service lets status bars and dashboards on a Linux desktop show the state of the
+machine and a few accounts without each of them polling for it: one small daemon samples
+everything and publishes it as Redis streams.
+
+[Install](docs/install.md) · [Stream reference](docs/notes.md#redis-stream-schemas)
 
 ![The stream viewer: one row per stream with its size, its age and its newest measurement](docs/preview/streams.svg)
 
-Every stream, as the bundled viewer `redis_debug.py` lists them — here over staged values.
-What a client draws from them is pictured in
-[yths.dot-files](https://github.com/yths/yths.dot-files#readme), whose bar reads most of them.
+## Quick start
 
-## Install
+Requires: Arch Linux. On another distribution, follow
+[the steps by hand](docs/install.md).
 
 ```bash
 git clone https://github.com/yths/yths.backend-service.git ~/repositories/yths.backend-service
 cd ~/repositories/yths.backend-service && ./install.sh
+redis-cli -n 1 XREVRANGE power_supply + - COUNT 1
 ```
 
-That is the whole install on Arch Linux: packages, the valkey server, credentials, the
-systemd user unit and the pacman hook. `./install.sh --dry-run` prints what it would do and
-stops; `--help` lists the rest. Re-run it after a `git pull` to apply an update.
-[docs/install.md](docs/install.md) has the same steps by hand, for other distributions.
+You should now see one entry with the present state of your batteries and the grid as JSON.
+Next: [read a stream from your own client](docs/tips.md#read-a-stream-from-your-own-client).
 
-## Dependencies
+`./install.sh --dry-run` prints what the installer would do and stops. It asks for an IPinfo
+access token, which only the `location` stream needs; press Enter to go without.
 
-- An [IPinfo](https://ipinfo.io/) access token, without which the `location` stream stays
-  empty — and with it the sunrise and sunset times clients switch light and dark themes on.
-  The installer asks for it.
-- Everything else the streams read is optional and degrades to an empty or default value:
-  PipeWire or PulseAudio, BlueZ, TLP, NordVPN, OBS, the Scalable CLI. [setup.toml](setup.toml)
-  lists which stream each one feeds.
+## What you get
 
-## Documentation
+- **One source for every client**: a client reads a Redis stream, in any language, and never
+  calls `pactl`, D-Bus or a web API itself.
+- **Data without a look**: the streams hold plain JSON and no presentation, so each client
+  draws them in its own style.
+- **It keeps running when something is missing**: a program or an account you do not have
+  leaves its stream at a default or says why there is nothing, and the others go on.
+- **Stalls are visible**: the `health` stream says when each job last succeeded.
 
-- [docs/install.md](docs/install.md) — the installation one step at a time, and configuration
-- [docs/notes.md](docs/notes.md) — the stream schemas and how the service is put together
-- [docs/tips.md](docs/tips.md) — recipes for inspecting streams and debugging jobs
-- [docs/issues.md](docs/issues.md) — open work
-- [docs/style.md](docs/style.md) — how these documents are written
+## Is it for you?
 
-Changing anything here: [CONTRIBUTING.md](CONTRIBUTING.md).
+Use it if you:
 
-## License
+- build your own status bar or dashboard, such as a qtile bar
+- want the past of a measurement as well as its present value
 
-MIT, see [LICENSE.md](LICENSE.md).
+Look elsewhere if you:
+
+- want a finished bar: this draws nothing
+- monitor servers: it samples one desktop, for its user
+
+## Docs and help
+
+- [Installation and configuration](docs/install.md)
+- [Stream schemas and design](docs/notes.md)
+- [Recipes for clients and debugging](docs/tips.md)
+- [Ask a question or report a bug](../../issues)
+- [Contribute](CONTRIBUTING.md)
+- [Licence](LICENSE.md)

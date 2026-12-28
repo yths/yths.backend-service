@@ -95,6 +95,26 @@ The lookup waits until the network has looked the same on two ticks in a row: a 
 
 Its payload is composite — a position, its timezone and that place's sunrise and sunset come from two different APIs — and a partial one would put a client's day/night switch at the wrong time. On any failure the job logs and publishes nothing, leaving the previous entry standing. The ipinfo token travels in an `Authorization` header rather than the URL, where request and proxy logs would record it.
 
+## Layout
+
+| Path | Holds |
+|---|---|
+| `monitor.py` | the entry point: reads configuration, schedules every job, runs until interrupted |
+| `jobs/` | one module per Redis stream, named after it, each exposing `run` |
+| `subprocess_safe.py`, `update_count.py`, `pacman_post_transaction.py` | the pacman hook and what it imports |
+| `redis_debug.py` | a live terminal viewer for the streams |
+| `backfill_portfolio.py`, `backfill_withings.py` | run by hand, once: put the past of a stream into it |
+| `stream_rebuild.py` | what the backfill scripts share: writing a stream again with a past in it |
+| `withings_login.py` | run by hand, once: signs the service in to a Withings account |
+| `capture_preview.py`, `docs/preview/` | the README's picture and what draws it |
+| `install.sh`, `setup.toml`, `backend.service`, `redis-updates.hook` | installation |
+| `pyproject.toml`, `uv.lock`, `justfile`, `hooks/` | the checks and the environment they run in; the service itself uses neither |
+| `stubs/` | types for the libraries that have none, read by mypy only |
+
+The three hook modules stay at the repository root and import each other by bare name,
+because `install.sh` — and `bootstrap.sh` in yths.dot-files — copy them flat into
+/usr/local/bin. Moving or renaming one breaks the hook on every machine that installs it.
+
 ## Scheduling and Concurrency
 
 `monitor.py` uses `schedule` to run each job on its own cadence. Every job runs in its own daemon thread behind a per-job lock: a tick that arrives while the previous run of the same job is still in flight is dropped, so a slow job can neither pile up threads nor delay the others. An exception inside a job is logged with its traceback and the scheduler carries on; a run that returns is reported to `health`.

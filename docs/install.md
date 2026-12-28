@@ -34,6 +34,10 @@ the unit runs, `/usr/bin/python3`. The `updates` stream counts with the distribu
 package manager: pacman on Arch and its derivatives, apt on Debian and Ubuntu and theirs, dnf
 on Fedora and RHEL and theirs. Anywhere else it publishes `null`, not a count.
 
+Everything else the streams read is optional, and a stream without its program stays at an
+empty or default value: the end of [setup.toml](../setup.toml) lists which stream each one
+feeds.
+
 Check that the interpreter sees them:
 
 ```bash

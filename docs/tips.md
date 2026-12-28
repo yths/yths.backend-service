@@ -149,3 +149,22 @@ redis-cli -n 1 DEL bluetooth
 ```
 
 The next tick of the relevant job will recreate the stream with a fresh first entry.
+
+## Add a Stream
+
+1. Add `jobs/<stream>.py` with a `run(r, ...)` that ends in `publish(r, "<stream>", ...)`.
+   Keep the parsing in a pure function beside it, so a test can reach it without Redis.
+2. Schedule it in `schedule_jobs` in `monitor.py`, through `every`, which also enters it in
+   the `health` stream. Anything that can block — a subprocess, a socket — goes through
+   `subprocess_safe.run` or carries its own timeout.
+3. Document the payload in the stream table in [notes.md](notes.md#redis-stream-schemas). That table
+   is the contract clients code against.
+4. Add the packages it needs to [setup.toml](../setup.toml), or to its optional list if the
+   stream degrades without them. A Python package also goes into `pyproject.toml`, with
+   `uv add <package>`, for the checks to find it.
+5. Stage an entry for it in `capture_preview.py`, with invented values, and run that script:
+   the README pictures every stream, and a test fails while one is missing.
+
+Renaming a stream or a payload key breaks every client that reads it. Clients deploy
+separately, so a rename lands on the client side first, with a fallback to the old name,
+and here second.

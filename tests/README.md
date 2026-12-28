@@ -6,11 +6,12 @@ command fails — checked without Redis, D-Bus, a sound card or a network. Redis
 subprocesses and HTTP calls are monkeypatched, and filesystem fixtures live in `tmp_path`.
 
 ```bash
-pytest                         # from the repository root
-pytest tests/test_audio.py -v
+just test                        # every test
+just green tests/test_audio.py   # one file, or one test with ::<name>
 ```
 
-`hooks/pre-commit` runs them alongside `ruff`, so a commit that breaks one is refused.
+`just check` runs them with the other gates, and `hooks/pre-commit` runs that, so a commit
+that breaks one is refused. `conftest.py` stands in for PyGObject where it is not installed.
 
 ## What Is Covered
 

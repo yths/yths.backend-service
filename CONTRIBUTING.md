@@ -1,93 +1,61 @@
-# Contributing
+# Contributing to Backend Service
 
-Everything needed to make a change to this repository and have it accepted by its own
-checks.
+Bug fixes and documentation are welcome as pull requests. Open an [issue](../../issues)
+before you start on a larger change, and before renaming a stream or a payload key: clients
+deploy separately and read both.
 
-## Setup
+## Set up
 
-The development packages are the `development` group in [setup.toml](setup.toml): `ruff`
-and `python-pytest` for the gate, and `python-rich` for `redis_debug.py` and its tests.
-
-```bash
-./install.sh --dev
-```
-
-That installs them with the rest and arms the pre-commit gate. On a clone made only to edit,
-without installing the service:
+Requires: [just](https://just.systems/) and [uv](https://docs.astral.sh/uv/). The dev
+container in `.devcontainer/` has both. On Arch Linux, `./install.sh --dev` installs them
+with the service, or `sudo pacman -S --needed just uv` without it.
 
 ```bash
-yay -S --needed ruff python-pytest python-rich
+just sync
 hooks/enable
+just test
 ```
 
-`hooks/enable` is needed once per clone. Git keeps hook configuration out of version control
-on purpose — cloning a repository must never run code its author chose — so a fresh clone
-starts with the gate off and nothing says so.
+`hooks/enable` arms the pre-commit gate, once per clone; Git never does that by itself.
 
-## The Gate
+`just sync` creates `.venv` for the checks. The service does not use it: it runs under the
+system Python with the packages in [setup.toml](setup.toml).
 
-Two checks run on every commit and refuse it if either fails:
+## Checks
+
+Run these before you open a pull request. The pre-commit gate runs the same ones.
 
 ```bash
-ruff check .      # lint and type-annotation enforcement
-pytest            # see tests/README.md
+just check
 ```
 
-Both run against the working tree rather than the staged snapshot, because the service runs
-from this tree. `git commit --no-verify` bypasses them for one commit.
+`just fix` applies safe lint fixes and formats the code. `just --list` shows every command.
 
-Lint configuration lives in `pyproject.toml`, which holds tool configuration and nothing
-else. Prefer fixing a finding to suppressing it; where a rule genuinely cannot be satisfied,
-add a per-file entry under `[tool.ruff.lint.per-file-ignores]` with the reason, rather than
-an inline `# noqa`.
+Prefer fixing a finding to suppressing it. Where a rule cannot be satisfied, agree on the
+exception first, then add it for that one file in `pyproject.toml`, with the reason.
 
-## Layout
+## Make a change
 
-| Path | Holds |
-|---|---|
-| `monitor.py` | the entry point: reads configuration, schedules every job, runs until interrupted |
-| `jobs/` | one module per Redis stream, named after it, each exposing `run` |
-| `subprocess_safe.py`, `update_count.py`, `pacman_post_transaction.py` | the pacman hook and what it imports |
-| `redis_debug.py` | a live terminal viewer for the streams |
-| `backfill_portfolio.py`, `backfill_withings.py` | run by hand, once: put the past of a stream into it |
-| `stream_rebuild.py` | what the backfill scripts share: writing a stream again with a past in it |
-| `withings_login.py` | run by hand, once: signs the service in to a Withings account |
-| `capture_preview.py`, `docs/preview/` | the README's picture and what draws it |
-| `install.sh`, `setup.toml`, `backend.service`, `redis-updates.hook` | installation |
+1. Create a short-lived branch from `main`, named like `feat/export-csv`.
+2. Keep to one concern. Write the test first, see it fail with `just red <test>`, then write
+   the code.
+3. Update the documentation that the change makes wrong.
+4. Commit with [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), with
+   the stream or component as the scope: `fix(audio): handle pactl failures gracefully`. Mark
+   a breaking change with `!` and a `BREAKING CHANGE:` footer. Say in the body why the change
+   is right. A comment says why the code is the way it is, never when or how it got that way.
+5. Open a pull request. Say what changed and why, how you tested it, and what could go wrong.
+   A maintainer merges it with a merge commit.
 
-The three hook modules stay at the repository root and import each other by bare name,
-because `install.sh` — and `bootstrap.sh` in yths.dot-files — copy them flat into
-/usr/local/bin. Moving or renaming one breaks the hook on every machine that installs it.
+## Releases
 
-## Adding a Stream
+The service is installed from `main`, so `main` always has to work. Releases are tags on it
+and follow [Semantic Versioning](https://semver.org/). A maintainer creates them.
 
-1. Add `jobs/<stream>.py` with a `run(r, ...)` that ends in `publish(r, "<stream>", ...)`.
-   Keep the parsing in a pure function beside it, so a test can reach it without Redis.
-2. Schedule it in `schedule_jobs` in `monitor.py`, through `every`, which also enters it in
-   the `health` stream. Anything that can block — a subprocess, a socket — goes through
-   `subprocess_safe.run` or carries its own timeout.
-3. Document the payload in the stream table in [docs/notes.md](docs/notes.md). That table
-   is the contract clients code against.
-4. Add the packages it needs to [setup.toml](setup.toml), or to its optional list if the
-   stream degrades without them.
-5. Stage an entry for it in `capture_preview.py`, with invented values, and run that script:
-   the README pictures every stream, and a test fails while one is missing.
+## More
 
-Renaming a stream or a payload key breaks every client that reads it. Clients deploy
-separately, so a rename lands on the client side first, with a fallback to the old name,
-and here second.
-
-## Commits
-
-[Conventional Commits](https://www.conventionalcommits.org): `type(scope): summary`, where
-the scope is the stream or component touched.
-
-```text
-fix(audio): handle pactl failures gracefully
-feat(location): record whether the lookup went through the VPN
-docs: one table for the stream contract
-```
-
-Explain in the body why the change is right, not what the diff already shows. A comment may
-say why the code is the way it is, but not when or how it got that way: git holds the
-chronology and cannot go stale.
+- [Add a stream](docs/tips.md#add-a-stream)
+- [What each file holds](docs/notes.md#layout)
+- [What the tests cover](tests/README.md)
+- [How the documents are written](docs/style.md)
+- [Instructions for coding agents](AGENTS.md)
