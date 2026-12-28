@@ -1,4 +1,4 @@
-"""Connected Bluetooth devices and their battery level, from BlueZ over the system D-Bus."""
+"""Connected Bluetooth devices, their names and their battery level, from BlueZ over the system D-Bus."""
 
 from typing import Any
 
@@ -23,13 +23,15 @@ def connect() -> gi.repository.Gio.DBusProxy:
 
 
 def measure(objects: dict[str, dict[str, dict[str, Any]]]) -> dict[str, dict[str, Any]]:
-    """``{<MAC>: {"capacity": <int or "Unknown">}}`` for every connected device."""
+    """``{<MAC>: {"name": <str>, "capacity": <int or "Unknown">}}`` for every connected device.
+
+    The name is BlueZ's alias: the one its owner gave the device, else the device's own."""
     devices = {}
     for interfaces in objects.values():
         device = interfaces.get("org.bluez.Device1", {})
         if device.get("Connected", False):
             capacity = interfaces.get("org.bluez.Battery1", {}).get("Percentage", "Unknown")
-            devices[device.get("Address", "Unknown")] = {"capacity": capacity}
+            devices[device.get("Address", "Unknown")] = {"name": device.get("Alias", "Unknown"), "capacity": capacity}
     return devices
 
 

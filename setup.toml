@@ -31,6 +31,8 @@ development = [
 # Never installed by ./install.sh: each is read when present and its stream degrades without
 # it. Listed so the reason a stream stays empty is findable.
 #
+#   xprintidle    `activity`, in an X11 session
+#   xorg-xset     the screensaver and screen-off times in `activity`
 #   libpulse      pactl, for `audio` (any PipeWire or PulseAudio desktop has it)
 #   bluez         the BlueZ daemon, for `bluetooth`
 #   tlp           the power profile in `power_supply`

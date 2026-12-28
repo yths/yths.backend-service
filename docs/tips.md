@@ -39,6 +39,14 @@ A refused connection is logged once, when it starts; tail the journal to see it:
 journalctl --user -u backend -f
 ```
 
+## Give the Activity Stream Its Display
+
+If the `activity` stream stays at `no_display` in an X11 session, the session has not told systemd about its display. Run this in a terminal of that session, and add it to the start of your window manager to keep it; the stream follows within a minute:
+
+```bash
+systemctl --user import-environment DISPLAY XAUTHORITY
+```
+
 ## Read a Stream from Your Own Client
 
 Any Redis client in any language can read the streams; nothing here is specific to qtile.
