@@ -42,7 +42,7 @@ def _at(**delta: float) -> str:
 STAGED: dict[str, tuple[int, float, dict[str, Any]]] = {
     "audio": (1, 0.4, {"muted": False, "volume": 45, "active_sink": "Built-in Audio Analog Stereo"}),
     "backlight": (1, 0.4, {"devices": {"intel_backlight": {"brightness": 7200, "max_brightness": 19200}}}),
-    "bluetooth": (1, 0.4, {"00:11:22:33:44:55": {"capacity": 80}}),
+    "bluetooth": (1, 0.4, {"00:11:22:33:44:55": {"name": "Headphones", "capacity": 80}}),
     "broadcast": (1, 0.4, {"streaming": False, "obs": True}),
     "claude_usage": (
         30,

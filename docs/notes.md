@@ -8,7 +8,7 @@ This table is the contract clients code against. A stream that cannot be measure
 
 | Stream         | Frequency               | Payload keys                                                                                                       |
 | -------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `bluetooth`    | 1 s                     | map of `<MAC>` → `{ "capacity": <int>\|"Unknown" }`                                                                |
+| `bluetooth`    | 1 s                     | map of `<MAC>` → `{ "name": str, "capacity": <int>\|"Unknown" }`, connected devices only; the name is the one its owner gave the device, else the device's own |
 | `power_supply` | 1 s (`tlp` every 60 s)  | `grid: bool`; `batteries: { <name>: { capacity: str, status: str, energy_now_wh, energy_full_wh, energy_full_design_wh, health (% of design), cycle_count, power_w, seconds_left (to empty, or to the end threshold while charging), charge_start_threshold, charge_end_threshold, technology, model } }`, each number `null` where the driver has no file; `tlp: { enabled: bool, profile: str, power_source: str } \| null` |
 | `backlight`    | 1 s                     | `devices: { <name>: { brightness: int, max_brightness: int } }`, raw values from `/sys/class/backlight` (`actual_brightness` where the driver has it); empty without a backlight |
 | `audio`        | 1 s                     | `muted: bool`, `volume: int`, `active_sink: str?` (description of the sink currently RUNNING; omitted if pactl is unavailable or no sink is RUNNING and no default exists) |
