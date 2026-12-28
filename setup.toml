@@ -13,6 +13,7 @@ runtime = [
     "python-schedule",
     "python-gobject",
     "python-obsws",
+    "python-websocket-client",
 ]
 
 # The pacman hook that refreshes the `updates` stream after every transaction, instead of
