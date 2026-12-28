@@ -1,0 +1,8 @@
+# Ruff settings for the fetch service. Ruff uses the configuration file closest
+# to each file, so the project's own settings do not apply here and the
+# service passes `ruff check` and `ruff format --check` in any project.
+line-length = 100
+target-version = "py311"
+
+[lint]
+select = ["E", "F", "I", "B", "UP"]

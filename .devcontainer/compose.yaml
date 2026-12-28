@@ -1,0 +1,150 @@
+# The project name makes containers, networks and volumes unique per project.
+name: devenv-backend-service
+
+services:
+  dev:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    user: dev
+    init: true
+    command: ["sleep", "infinity"]
+    depends_on:
+      proxy:
+        condition: service_healthy
+      fetch:
+        condition: service_healthy
+    volumes:
+      - ..:/workspace
+      # Agent login state for this project only. It never touches the host.
+      - claude-config:/home/dev/.claude
+      # gh login state (a one-hour app token) for this project only.
+      - gh-config:/home/dev/.config/gh
+    # The dev container is attached to the internal network only. Its single
+    # route out is the proxy.
+    networks:
+      - internal
+    environment:
+      HTTPS_PROXY: http://proxy:3128
+      HTTP_PROXY: http://proxy:3128
+      # The fetch service is on the internal network; webfetch reaches it
+      # directly.
+      NO_PROXY: localhost,127.0.0.1,fetch
+      # Lowercase forms for tools that read only those, such as curl.
+      https_proxy: http://proxy:3128
+      http_proxy: http://proxy:3128
+      no_proxy: localhost,127.0.0.1,fetch
+      # Makes Git ignore any credential helper an editor forwards from the
+      # host. This is a guard only; turn the forwarding off in the editor.
+      # Then gh, and only gh, answers for https://github.com, with its app
+      # token. SSH remotes on github.com use HTTPS, because the proxy passes
+      # only HTTPS. Smoke check 14 tests all four entries.
+      GIT_CONFIG_COUNT: "4"
+      GIT_CONFIG_KEY_0: credential.helper
+      GIT_CONFIG_VALUE_0: ""
+      GIT_CONFIG_KEY_1: credential.https://github.com.helper
+      GIT_CONFIG_VALUE_1: "!/usr/local/bin/gh auth git-credential"
+      GIT_CONFIG_KEY_2: url.https://github.com/.insteadOf
+      GIT_CONFIG_VALUE_2: "git@github.com:"
+      GIT_CONFIG_KEY_3: url.https://github.com/.insteadOf
+      GIT_CONFIG_VALUE_3: "ssh://git@github.com/"
+      # Without a gh login, Git fails at once instead of asking for a
+      # username on the terminal.
+      GIT_TERMINAL_PROMPT: "0"
+      # Keeps the gh login in the volume, and stops gh from checking for
+      # updates.
+      GH_CONFIG_DIR: /home/dev/.config/gh
+      GH_NO_UPDATE_NOTIFIER: "1"
+      # Keeps all Claude Code state, including the login, in the volume, and
+      # keeps the pinned version in place.
+      CLAUDE_CONFIG_DIR: /home/dev/.claude
+      DISABLE_AUTOUPDATER: "1"
+    # Containment: no capabilities, no privilege escalation, bounded resources.
+    # Do not add privileged, the Docker socket, host home mounts, an SSH agent
+    # socket or host networking.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: 8g
+
+  proxy:
+    build:
+      context: ./proxy
+    restart: unless-stopped
+    networks:
+      internal: {}
+      egress: {}
+      # The fetch service's way out. start.sh binds the fetch port to the
+      # proxy's address on this network, found through the alias.
+      fetch-egress:
+        aliases:
+          - proxy-fetch
+    read_only: true
+    tmpfs:
+      - /tmp
+      # start.sh writes the configuration here as the proxy user; a tmpfs
+      # belongs to root with mode 0755 unless a mode is given.
+      - /run:mode=1777
+      - /var/spool/squid
+      - /var/log/squid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/3128"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  # Reads web pages for the agent (webfetch) and returns their text. Its only
+  # way out is the proxy's fetch port, which allows any host on port 443 but
+  # no private destination. It holds no secrets and mounts nothing.
+  fetch:
+    build:
+      context: .
+      dockerfile: fetch/Dockerfile
+    restart: unless-stopped
+    # Passes the stop signal on to the service, which as process 1 would
+    # ignore it, so the container stops at once instead of after a timeout.
+    init: true
+    depends_on:
+      proxy:
+        condition: service_healthy
+    networks:
+      - internal
+      - fetch-egress
+    environment:
+      FETCH_PROXY: http://proxy-fetch:3129
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "python3", "-I", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+networks:
+  # No gateway to the outside: containers here reach only each other.
+  internal:
+    internal: true
+  egress: {}
+  # Only the proxy and the fetch service: the dev container is not on it, so
+  # it cannot reach the proxy's fetch port.
+  fetch-egress:
+    internal: true
+
+# One login volume per agent. Reserved name: codex-config.
+# gh-config holds the gh login.
+volumes:
+  claude-config:
+  gh-config:

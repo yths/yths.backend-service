@@ -1,8 +1,10 @@
+from typing import Any
+
 from jobs import bluetooth
 
 
 def test_only_connected_devices_are_published_with_their_battery() -> None:
-    objects = {
+    objects: dict[str, dict[str, dict[str, Any]]] = {
         "/org/bluez/hci0": {"org.bluez.Adapter1": {"Address": "00:00:00:00:00:00"}},
         "/org/bluez/hci0/dev_A": {
             "org.bluez.Device1": {"Address": "AA:AA", "Connected": True},

@@ -9,6 +9,7 @@ The distribution is read from /etc/os-release and counted with its own package m
 Every command runs as the user and changes nothing. apt counts against the package lists as
 root last refreshed them; the others ask the repositories what they offer now.
 """
+
 import platform
 import subprocess
 from collections.abc import Callable
@@ -63,10 +64,12 @@ def _total(counts: list[int | None]) -> int:
 
 
 def _arch() -> int:
-    return _total([
-        _count_lines(["yay", "-Qua", "--color", "never"]),
-        _count_lines(["checkupdates"]),
-    ])
+    return _total(
+        [
+            _count_lines(["yay", "-Qua", "--color", "never"]),
+            _count_lines(["checkupdates"]),
+        ]
+    )
 
 
 def _apt_check() -> int | None:

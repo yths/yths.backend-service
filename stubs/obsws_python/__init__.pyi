@@ -1,0 +1,9 @@
+"""As much of obsws-python as this service uses."""
+
+from typing import Any
+
+class ReqClient:
+    def __init__(self, *, host: str, port: int, password: str, timeout: float) -> None: ...
+    # A dataclass the library makes from the answer while it runs.
+    def get_stream_status(self) -> Any: ...
+    def disconnect(self) -> None: ...

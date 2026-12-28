@@ -26,10 +26,11 @@ size needs. Drift from this guide is a documentation bug.
 
 ## README Scope
 
-The README orients someone deciding whether to install this. It opens with one paragraph on
-what the project is, shows the install command, names the non-obvious dependencies and links
-to the rest. It does not echo the directory tree, list the streams, or explain anything that
-belongs in a document below.
+The README is a landing page for someone deciding whether to install this: what the project
+is, the picture, the quick start and links to the rest. Its layout is the template of the
+`repo-readme` skill in `.agents/skills/`, which `CONTRIBUTING.md` follows as well. It does not
+echo the directory tree, list the streams, or explain anything that belongs in a document
+below.
 
 Its one picture, `docs/preview/streams.svg`, is drawn by `capture_preview.py`: the real
 viewer over staged entries, never a capture of a desktop, whose streams hold its location

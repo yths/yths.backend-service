@@ -30,10 +30,13 @@ def config(
                 "seven_day": {"utilization": 7, "resets_at": "2026-11-18T15:00:00+00:00"},
                 "extra_usage": {"is_enabled": False},
                 "limits": [
-                    {"kind": "session", "percent": 42, "severity": "normal",
-                     "resets_at": session_reset},
-                    {"kind": "weekly_all", "percent": 7, "severity": "normal",
-                     "resets_at": "2026-11-18T15:00:00+00:00"},
+                    {"kind": "session", "percent": 42, "severity": "normal", "resets_at": session_reset},
+                    {
+                        "kind": "weekly_all",
+                        "percent": 7,
+                        "severity": "normal",
+                        "resets_at": "2026-11-18T15:00:00+00:00",
+                    },
                 ],
             },
         },
@@ -70,7 +73,8 @@ def test_a_window_that_has_reset_since_the_fetch_is_stale() -> None:
 def test_figures_for_a_previous_login_are_not_shown() -> None:
     switched = config(cache_account="00000000-0000-0000-0000-000000000002")
     assert claude_usage.build_measurement(switched, NOW) == {
-        "available": False, "reason": "other_account",
+        "available": False,
+        "reason": "other_account",
     }
 
 
@@ -88,11 +92,11 @@ def test_missing_or_malformed_caches_are_unavailable(given: object, reason: str)
 
 def test_the_config_dir_override_is_honoured(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
-    assert claude_usage.config_path() == str(tmp_path / ".claude.json")
+    assert claude_usage.config_path() == tmp_path / ".claude.json"
 
 
 def test_an_absent_config_reads_as_none(tmp_path: pathlib.Path) -> None:
-    assert claude_usage.read_config(str(tmp_path / "missing.json")) is None
+    assert claude_usage.read_config(tmp_path / "missing.json") is None
 
 
 @pytest.fixture
@@ -105,7 +109,8 @@ def live(monkeypatch: pytest.MonkeyPatch) -> claude_usage.LiveUsage:
 
 
 def test_the_job_publishes_to_the_claude_usage_stream(
-    monkeypatch: pytest.MonkeyPatch, live: claude_usage.LiveUsage,
+    monkeypatch: pytest.MonkeyPatch,
+    live: claude_usage.LiveUsage,
 ) -> None:
     monkeypatch.setattr(claude_usage, "read_config", config)
     r = Mock()
@@ -119,6 +124,7 @@ def test_the_job_publishes_to_the_claude_usage_stream(
 def test_a_torn_read_publishes_nothing(monkeypatch: pytest.MonkeyPatch, live: claude_usage.LiveUsage) -> None:
     def torn() -> Never:
         raise ValueError("Expecting value")
+
     monkeypatch.setattr(claude_usage, "read_config", torn)
     r = Mock()
     claude_usage.run(r)
@@ -183,13 +189,15 @@ def test_a_refused_token_is_not_sent_again_but_a_new_one_is() -> None:
     live, get, _ = source(response(401), response())
     live.refresh("token-a", ACCOUNT)
     live.refresh("token-a", ACCOUNT)
-    assert get.call_count == 1 and live.latest is None
+    assert get.call_count == 1
+    after_the_refusal = live.latest
     live.refresh("token-b", ACCOUNT)
+    assert after_the_refusal is None
     assert get.call_count == 2 and live.latest is not None
     assert live.rejected is None
 
 
-def refused(monkeypatch: pytest.MonkeyPatch, token: str | None = "token-a") -> Mock:  # noqa: S107 -- a placeholder
+def refused(monkeypatch: pytest.MonkeyPatch, token: str | None = "token-a") -> dict[str, Any]:  # noqa: S107 -- a placeholder
     """Run the job once with a token the endpoint refuses, then with ``token`` in the file."""
     live = claude_usage.LiveUsage(get=Mock(return_value=response(401)))
     monkeypatch.setattr(claude_usage, "_live", live)
@@ -198,7 +206,8 @@ def refused(monkeypatch: pytest.MonkeyPatch, token: str | None = "token-a") -> M
     monkeypatch.setattr(claude_usage, "read_token", lambda: token)
     r = Mock()
     claude_usage.run(r)
-    return json.loads(r.xadd.call_args.args[1]["measurement"])
+    measurement: dict[str, Any] = json.loads(r.xadd.call_args.args[1]["measurement"])
+    return measurement
 
 
 def old_config() -> dict[str, Any]:
@@ -218,7 +227,8 @@ def current_config() -> dict[str, Any]:
 
 @pytest.mark.parametrize("read", [old_config, lambda: None])
 def test_a_refused_token_is_the_reason_when_no_reading_is_current(
-    monkeypatch: pytest.MonkeyPatch, read: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    read: Any,
 ) -> None:
     monkeypatch.setattr(claude_usage, "read_config", read)
     assert refused(monkeypatch) == {"available": False, "reason": "token_rejected"}
@@ -251,7 +261,7 @@ def test_rate_limiting_honours_retry_after() -> None:
     "failure",
     [requests.ConnectionError("down"), response(500), response(200, body=["not", "usage"])],
 )
-def test_a_failing_endpoint_backs_off_and_keeps_the_last_answer(failure: object) -> None:
+def test_a_failing_endpoint_backs_off_and_keeps_the_last_answer(failure: Any) -> None:
     live, get, clock = source(response(), failure, response())
     live.refresh("token-a", ACCOUNT)
     kept = live.latest
@@ -281,12 +291,20 @@ def write_credentials(
     path: pathlib.Path,
     token: str = "token-a",  # noqa: S107 -- a placeholder, not a secret
     expires: datetime.datetime | None = None,
-) -> str:
+) -> pathlib.Path:
     expires = expires or NOW + datetime.timedelta(hours=1)
-    path.write_text(json.dumps({"claudeAiOauth": {
-        "accessToken": token, "refreshToken": "never-used", "expiresAt": int(expires.timestamp() * 1000),
-    }}))
-    return str(path)
+    path.write_text(
+        json.dumps(
+            {
+                "claudeAiOauth": {
+                    "accessToken": token,
+                    "refreshToken": "never-used",
+                    "expiresAt": int(expires.timestamp() * 1000),
+                }
+            }
+        )
+    )
+    return path
 
 
 def test_a_valid_token_is_read(tmp_path: pathlib.Path) -> None:
@@ -304,12 +322,12 @@ def test_unusable_credentials_are_no_token(tmp_path: pathlib.Path, content: str 
     path = tmp_path / "c.json"
     if content is not None:
         path.write_text(content)
-    assert claude_usage.read_token(str(path)) is None
+    assert claude_usage.read_token(path) is None
 
 
 def test_the_credentials_follow_the_config_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
-    assert claude_usage.credentials_path() == str(tmp_path / ".credentials.json")
+    assert claude_usage.credentials_path() == tmp_path / ".credentials.json"
 
 
 def test_the_token_is_never_published(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:

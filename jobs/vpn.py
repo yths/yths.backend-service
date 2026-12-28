@@ -1,7 +1,7 @@
 """Whether the NordVPN tunnel is up, and where it exits."""
 
 import logging
-import os
+import pathlib
 import shutil
 import subprocess
 
@@ -19,7 +19,7 @@ INTERFACES = ("nordlynx", "nordtun")
 def connected() -> bool:
     """Whether a NordVPN tunnel is up. ``/sys/class/net/<iface>`` is the kernel's view of the
     link, so it cannot drift with CLI output changes or transient daemon errors."""
-    return any(os.path.exists(f"/sys/class/net/{name}") for name in INTERFACES)
+    return any(pathlib.Path("/sys/class/net", name).exists() for name in INTERFACES)
 
 
 def parse_status(text: str) -> tuple[str, str]:

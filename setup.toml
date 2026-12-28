@@ -23,9 +23,9 @@ hook = ["pacman-contrib"]
 # Needed only to change this repository, not to run it. ./install.sh --dev installs them
 # and arms the pre-commit gate; see CONTRIBUTING.md.
 development = [
-    "ruff",           # the gate's linter
-    "python-pytest",  # the gate's tests
-    "python-rich",    # redis_debug.py, the live stream viewer, and its tests
+    "just",         # runs the gate: just check
+    "uv",           # installs what the gate needs, from uv.lock, into .venv
+    "python-rich",  # redis_debug.py, the live stream viewer
 ]
 
 # Never installed by ./install.sh: each is read when present and its stream degrades without

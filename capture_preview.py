@@ -16,9 +16,10 @@ import pathlib
 import sys
 import time
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, cast
 from unittest import mock
 
+import redis
 from rich.console import Console
 
 import jobs
@@ -152,9 +153,9 @@ def draw() -> str:
     # are pinned to what a default installation shows at ``NOW``.
     with (
         mock.patch.multiple(redis_debug, HOST="localhost", PORT=6379, DB=1),
-        mock.patch.object(redis_debug.time, "time", return_value=NOW.timestamp()),
+        mock.patch.object(time, "time", return_value=NOW.timestamp()),
     ):
-        console.print(redis_debug.render(StagedStreams(), time.monotonic(), None))
+        console.print(redis_debug.render(cast("redis.Redis", StagedStreams()), time.monotonic(), None))
     return console.export_svg(title="python3 redis_debug.py")
 
 

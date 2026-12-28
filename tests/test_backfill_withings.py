@@ -78,9 +78,7 @@ def test_the_whole_history_goes_into_the_withings_stream(
     tokens, client_id, client_secret, since = script["fetch"].call_args.args
     assert (client_id, client_secret, since) == ("app", "app-secret", 0)
     assert tokens.path == withings.state_path()
-    script["rebuild"].assert_called_once_with(
-        "redis", "withings", backfill_withings.history(GROUPS), dry_run=False
-    )
+    script["rebuild"].assert_called_once_with("redis", "withings", backfill_withings.history(GROUPS), dry_run=False)
     assert "2 put in" in capsys.readouterr().out
 
 
@@ -104,7 +102,7 @@ def test_removing_asks_withings_nothing(script: dict[str, Mock], monkeypatch: py
 # the run before it.
 @pytest.mark.parametrize(
     "outcome",
-    [withings.Unavailable("login_required", "no tokens"), withings.Unavailable("unreachable"), ([], SECOND)],
+    [withings.UnavailableError("login_required", "no tokens"), withings.UnavailableError("unreachable"), ([], SECOND)],
 )
 def test_without_a_history_the_stream_is_not_touched(
     script: dict[str, Mock], capsys: pytest.CaptureFixture[str], outcome: Any

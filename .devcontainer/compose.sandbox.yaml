@@ -1,0 +1,12 @@
+# Sandbox mode: used together with compose.yaml. The workspace is a named
+# volume filled by scripts/sandbox-clone.sh, so nothing the agent does can
+# touch the host checkout. Everything else is inherited from compose.yaml.
+
+services:
+  dev:
+    volumes:
+      # Replaces the bind mount of the host checkout at the same path.
+      - workspace:/workspace
+
+volumes:
+  workspace:

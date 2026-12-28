@@ -27,6 +27,7 @@ import hashlib
 import json
 import logging
 import os
+import pathlib
 import threading
 import time
 from typing import Any
@@ -57,28 +58,27 @@ REQUEST_TIMEOUT = 10
 WINDOWS = ("five_hour", "seven_day")
 
 
-def config_path() -> str:
+def config_path() -> pathlib.Path:
     """Where Claude Code keeps its global config, honouring ``CLAUDE_CONFIG_DIR``."""
     directory = os.environ.get("CLAUDE_CONFIG_DIR")
     if directory:
-        return os.path.join(os.path.expanduser(directory), ".claude.json")
-    return os.path.expanduser("~/.claude.json")
+        return pathlib.Path(directory).expanduser() / ".claude.json"
+    return pathlib.Path("~/.claude.json").expanduser()
 
 
-def credentials_path() -> str:
+def credentials_path() -> pathlib.Path:
     """Where Claude Code keeps its OAuth credentials, honouring ``CLAUDE_CONFIG_DIR``."""
     directory = os.environ.get("CLAUDE_CONFIG_DIR")
-    base = os.path.expanduser(directory) if directory else os.path.expanduser("~/.claude")
-    return os.path.join(base, ".credentials.json")
+    return pathlib.Path(directory or "~/.claude").expanduser() / ".credentials.json"
 
 
-def read_token(path: str | None = None, now_ms: float | None = None) -> str | None:
+def read_token(path: pathlib.Path | None = None, now_ms: float | None = None) -> str | None:
     """The stored access token, or ``None`` when there is none or it is (about to be) expired.
 
     An expired token is not refreshed here: see the module docstring.
     """
     try:
-        with open(path or credentials_path(), encoding="utf-8") as handle:
+        with (path or credentials_path()).open(encoding="utf-8") as handle:
             oauth = json.load(handle).get("claudeAiOauth")
     except (OSError, ValueError, AttributeError):
         return None
@@ -195,7 +195,7 @@ def newest_cache(config: Any, live: dict[str, Any] | None) -> Any:
     return {**(config if isinstance(config, dict) else {}), "cachedUsageUtilization": live}
 
 
-def read_config(path: str | None = None) -> Any:
+def read_config(path: pathlib.Path | None = None) -> Any:
     """The parsed config file, or ``None`` when it is absent.
 
     Raises ``ValueError`` when the file is not valid JSON -- including while Claude Code is
@@ -203,7 +203,7 @@ def read_config(path: str | None = None) -> Any:
     outage that is really a torn read.
     """
     try:
-        with open(path or config_path(), encoding="utf-8") as handle:
+        with (path or config_path()).open(encoding="utf-8") as handle:
             return json.load(handle)
     except FileNotFoundError:
         return None
@@ -253,12 +253,8 @@ def build_measurement(config: Any, now: datetime.datetime | None = None) -> dict
     fetched_at = datetime.datetime.fromtimestamp(fetched_ms / 1000, datetime.UTC)
     age = now - fetched_at
 
-    limits = [
-        _with_countdown(limit, now)
-        for limit in utilization.get("limits") or []
-        if isinstance(limit, dict)
-    ]
-    measurement = {
+    limits = [_with_countdown(limit, now) for limit in utilization.get("limits") or [] if isinstance(limit, dict)]
+    measurement: dict[str, Any] = {
         "available": True,
         "fetched_at": fetched_at.isoformat(),
         "age": int(age.total_seconds()),

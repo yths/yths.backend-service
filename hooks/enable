@@ -32,4 +32,4 @@ if [ "$(git config --get core.hooksPath)" != "hooks" ]; then
     exit 1
 fi
 
-printf 'pre-commit gate enabled: ruff and pytest now run on every commit\n'
+printf 'pre-commit gate enabled: just check now runs on every commit\n'

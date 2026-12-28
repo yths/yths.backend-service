@@ -1,0 +1,11 @@
+# Hosts the GitHub CLI (gh) and Git need for agent access to GitHub. One
+# hostname per line; a leading dot matches every subdomain. Changes take
+# effect after the proxy image is rebuilt. The token in the container decides
+# what these hosts accept; see docs/github-repository-setup.md in the template.
+
+# Git over HTTPS: fetch and push
+github.com
+# REST and GraphQL API: pull requests, issues, workflow runs (gh)
+api.github.com
+# CI logs: gh run view --log and --log-failed are redirected here
+results-receiver.actions.githubusercontent.com

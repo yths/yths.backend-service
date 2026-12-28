@@ -1,0 +1,3 @@
+"""As much of GLib as this service uses."""
+
+class Error(Exception): ...

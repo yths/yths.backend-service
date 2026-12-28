@@ -12,6 +12,7 @@ at most _REAP_TIMEOUT additional seconds. If the secondary wait also
 times out, TimeoutExpired is raised regardless — the orphaned child
 remains adopted by init.
 """
+
 import contextlib
 import os
 import signal

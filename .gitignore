@@ -1,16 +1,22 @@
 # Only what this tree actually produces. It runs from the clone under the system Python, so
-# there is no packaging output, virtualenv or build directory to ignore.
+# there is no packaging output or build directory to ignore.
+
+### The environment the checks run in, made by `just sync` ###
+.venv/
 
 ### Python bytecode ###
 __pycache__/
 *.py[cod]
 
 ### Tool caches ###
+.mypy_cache/
 .ruff_cache/
 .pytest_cache/
 
-### Claude Code session state ###
-.claude/
+### Claude Code session state: all but the shared settings and the link to the skills ###
+.claude/*
+!.claude/settings.json
+!.claude/skills
 
 ### Secrets, should one be created here by mistake ###
 # The service reads ~/.config/credentials.json; a filled-in copy beside the template must

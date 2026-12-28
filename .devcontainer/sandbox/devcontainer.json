@@ -1,0 +1,22 @@
+{
+  "name": "backend-service (sandbox)",
+  "dockerComposeFile": ["../compose.yaml", "../compose.sandbox.yaml"],
+  "service": "dev",
+  "workspaceFolder": "/workspace",
+  "remoteUser": "dev",
+  "shutdownAction": "stopCompose",
+  "initializeCommand": [".devcontainer/scripts/ensure-mode.sh", "sandbox"],
+  "postCreateCommand": ["project-setup"],
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "python.defaultInterpreterPath": "/usr/local/python/current/bin/python"
+      },
+      "extensions": [
+        "ms-python.python",
+        "charliermarsh.ruff"
+      ]
+    }
+  }
+}
+

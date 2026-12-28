@@ -8,7 +8,7 @@ command this uses: it names the active profile, which nothing under ``/sys`` doe
 """
 
 import logging
-import os
+import pathlib
 import re
 import shutil
 import subprocess
@@ -21,26 +21,27 @@ from jobs import publish
 
 logger = logging.getLogger(__name__)
 
-POWER_SUPPLY_ROOT = "/sys/class/power_supply"
+POWER_SUPPLY_ROOT = pathlib.Path("/sys/class/power_supply")
 
 
-def _read(directory: str, name: str) -> str | None:
+def _read(directory: pathlib.Path, name: str) -> str | None:
     try:
-        with open(os.path.join(directory, name)) as handle:
-            return handle.read().strip()
+        return (directory / name).read_text().strip()
     except OSError:
         return None
 
 
-def _number(directory: str, name: str) -> int | None:
+def _number(directory: pathlib.Path, name: str) -> int | None:
     value = _read(directory, name)
+    if value is None:
+        return None
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except ValueError:
         return None
 
 
-def _energy(directory: str, kind: str) -> float | None:
+def _energy(directory: pathlib.Path, kind: str) -> float | None:
     """``energy_<kind>`` in Wh. Batteries that report charge (µAh) instead are converted
     at the present voltage, which is what upower does too."""
     energy = _number(directory, f"energy_{kind}")
@@ -53,7 +54,7 @@ def _energy(directory: str, kind: str) -> float | None:
     return None
 
 
-def _power(directory: str) -> float | None:
+def _power(directory: pathlib.Path) -> float | None:
     """Present draw in W, unsigned: some drivers report discharge as negative."""
     power = _number(directory, "power_now")
     if power is not None:
@@ -65,7 +66,7 @@ def _power(directory: str) -> float | None:
     return None
 
 
-def read_battery(directory: str) -> dict[str, Any]:
+def read_battery(directory: pathlib.Path) -> dict[str, Any]:
     """One battery's state. ``capacity`` and ``status`` keep the strings the stream has
     always carried; everything else is a number, or ``None`` where the driver has no file."""
     status = _read(directory, "status")
@@ -107,13 +108,13 @@ def read_battery(directory: str) -> dict[str, Any]:
     }
 
 
-def read_batteries(root: str = POWER_SUPPLY_ROOT) -> tuple[bool, dict[str, dict[str, Any]]]:
+def read_batteries(root: pathlib.Path = POWER_SUPPLY_ROOT) -> tuple[bool, dict[str, dict[str, Any]]]:
     """``{name: state}`` for every ``BAT*`` under ``root``, and whether the machine is on
     the grid -- that is, no battery is discharging."""
     batteries = {}
-    for name in sorted(os.listdir(root)):
-        if name.startswith("BAT"):
-            batteries[name] = read_battery(os.path.join(root, name))
+    for directory in sorted(root.iterdir()):
+        if directory.name.startswith("BAT"):
+            batteries[directory.name] = read_battery(directory)
     grid = not any(state["status"] == "Discharging" for state in batteries.values())
     return grid, batteries
 

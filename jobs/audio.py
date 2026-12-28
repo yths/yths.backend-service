@@ -19,7 +19,8 @@ def read_sinks() -> tuple[list[dict[str, Any]], str]:
     ``list sinks`` already carries the mute flag and the volume of every sink, so the default
     sink's are read from it: two subprocesses a second, and JSON rather than the prose of
     ``get-sink-mute`` and ``get-sink-volume``. Raises ``OSError``, ``SubprocessError`` or
-    ``ValueError`` when pactl is missing, fails, or answers with something else.
+    ``ValueError`` when pactl is missing, fails or does not answer with JSON, and ``TypeError``
+    when the JSON is not a list.
     """
     listed = subprocess_safe.run(["pactl", "--format=json", "list", "sinks"], timeout=5)
     listed.check_returncode()
@@ -27,7 +28,7 @@ def read_sinks() -> tuple[list[dict[str, Any]], str]:
     default.check_returncode()
     sinks = json.loads(listed.stdout)
     if not isinstance(sinks, list):
-        raise ValueError(f"unexpected pactl sink list: {listed.stdout[:80]!r}")
+        raise TypeError(f"unexpected pactl sink list: {listed.stdout[:80]!r}")
     return [sink for sink in sinks if isinstance(sink, dict)], default.stdout.strip()
 
 
@@ -76,6 +77,6 @@ def run(r: redis.Redis) -> None:
         measurement = measure(*read_sinks())
     except subprocess.CalledProcessError as error:
         logger.warning("audio: %s: %s", error, (error.stderr or "").strip())
-    except (OSError, subprocess.SubprocessError, ValueError) as error:
+    except (OSError, subprocess.SubprocessError, TypeError, ValueError) as error:
         logger.warning("audio: %s", error)
     publish(r, "audio", measurement)

@@ -1,0 +1,6 @@
+# Hosts the Python stack needs.
+
+# Package index, queried by uv
+pypi.org
+# Package downloads, fetched by uv
+files.pythonhosted.org

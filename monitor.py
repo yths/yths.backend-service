@@ -10,6 +10,7 @@ import datetime
 import json
 import logging
 import os
+import pathlib
 import sys
 import threading
 import time
@@ -37,7 +38,7 @@ from jobs import (
 
 logger = logging.getLogger("monitor")
 
-CREDENTIALS_PATH = os.path.expanduser("~/.config/credentials.json")
+CREDENTIALS_PATH = pathlib.Path("~/.config/credentials.json").expanduser()
 
 _job_locks: dict[Callable[..., None], threading.Lock] = {}
 
@@ -88,11 +89,11 @@ def connect_redis() -> redis.Redis:
     )
 
 
-def read_credentials(path: str = CREDENTIALS_PATH) -> dict[str, str]:
+def read_credentials(path: pathlib.Path = CREDENTIALS_PATH) -> dict[str, str]:
     """The credentials file as a dict; empty when it is absent, so every job that needs a
     secret degrades instead of the service refusing to start."""
     try:
-        with open(path, encoding="utf-8") as handle:
+        with path.open(encoding="utf-8") as handle:
             credentials = json.load(handle)
     except FileNotFoundError:
         logger.warning("no %s; the location job is disabled", path)

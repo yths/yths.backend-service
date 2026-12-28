@@ -23,7 +23,8 @@ def test_stderr_captured() -> None:
 def test_text_replace_decodes_invalid_utf8() -> None:
     # \xff is not valid UTF-8; errors="replace" should not raise.
     r = subprocess_safe.run(
-        ["sh", "-c", r"printf '\xff'"], timeout=2,
+        ["sh", "-c", r"printf '\xff'"],
+        timeout=2,
     )
     assert isinstance(r.stdout, str)
 
@@ -36,7 +37,8 @@ def test_timeout_raises_within_bounded_wall_time() -> None:
     raised = False
     try:
         subprocess_safe.run(
-            ["sh", "-c", 'trap "" TERM; sleep 30'], timeout=1,
+            ["sh", "-c", 'trap "" TERM; sleep 30'],
+            timeout=1,
         )
     except subprocess.TimeoutExpired:
         raised = True

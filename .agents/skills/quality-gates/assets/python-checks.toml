@@ -1,0 +1,17 @@
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+# In addition to ruff's own default rules, which uv.lock pins with ruff.
+extend-select = ["E", "W", "F", "I", "N", "UP", "B", "C4", "SIM", "PTH", "RUF", "S", "BLE", "PGH"]
+
+[tool.ruff.lint.per-file-ignores]
+# pytest tests are written with assert.
+"**/tests/**" = ["S101"]
+
+[tool.mypy]
+strict = true
+warn_unreachable = true
+
+[tool.pytest]
+strict = true

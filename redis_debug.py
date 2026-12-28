@@ -6,6 +6,7 @@ Connects with the same environment variables as monitor.py:
     BACKEND_REDIS_PORT (default: 6379)
     BACKEND_REDIS_DB   (default: 1)
 """
+
 import argparse
 import json
 import os
@@ -14,7 +15,7 @@ import sys
 import termios
 import time
 import tty
-from typing import Any
+from typing import Any, cast
 
 import redis
 import redis.exceptions
@@ -65,7 +66,8 @@ def _truncate(text: str, limit: int = 80) -> str:
 
 def _format_measurement(payload: object) -> str:
     """Render a stream entry the way the qtile widgets consume it."""
-    raw = payload.get(b"measurement") if isinstance(payload, dict) else None
+    fields = payload if isinstance(payload, dict) else {}
+    raw = fields.get(b"measurement")
     if raw is not None:
         try:
             data = json.loads(raw.decode("utf-8"))
@@ -76,15 +78,15 @@ def _format_measurement(payload: object) -> str:
                 return "{}"
             return "  ".join(f"{k}={_truncate(str(v), 40)}" for k, v in data.items())
         return _truncate(json.dumps(data))
-    rendered = ", ".join(f"{_decode(k)}={_decode(v)}" for k, v in payload.items())
+    rendered = ", ".join(f"{_decode(k)}={_decode(v)}" for k, v in fields.items())
     return _truncate(rendered) if rendered else "[no fields]"
 
 
-def _stream_age(eid_str: str) -> str:
+def _stream_age(eid: object) -> str:
     """Age of a stream entry id ('<ms>-<seq>') as a short human string."""
     try:
-        ms = int(eid_str.split("-", 1)[0])
-    except (ValueError, AttributeError):
+        ms = int(str(eid).split("-", 1)[0])
+    except ValueError:
         return "?"
     age_s = max(0.0, time.time() - ms / 1000.0)
     if age_s < 1:
@@ -127,7 +129,7 @@ def peek(r: redis.Redis, key: bytes, ktype: str) -> tuple[str, str, str]:  # noq
     if ktype == "hash":
         length = r.hlen(key)
         _, fields = r.hscan(key, count=3)
-        items = list(fields.items())[:3]
+        items = list(fields.items())[:3] if isinstance(fields, dict) else []
         preview = ", ".join(f"{_decode(k)}={_truncate(_decode(v), 30)}" for k, v in items)
         if length > len(items):
             preview = preview + f", … (+{length - len(items)})"
@@ -141,7 +143,7 @@ def peek(r: redis.Redis, key: bytes, ktype: str) -> tuple[str, str, str]:  # noq
 
     if ktype == "zset":
         length = r.zcard(key)
-        members = r.zrange(key, 0, 2, withscores=True)
+        members = cast("list[tuple[bytes, float]]", r.zrange(key, 0, 2, withscores=True))
         preview = ", ".join(f"{_decode(m)}={s}" for m, s in members)
         return (str(length), "—", preview or "[empty]")
 
@@ -149,11 +151,7 @@ def peek(r: redis.Redis, key: bytes, ktype: str) -> tuple[str, str, str]:  # noq
 
 
 def scan_keys(r: redis.Redis) -> list[bytes]:
-    keys = []
-    for key in r.scan_iter(match="*", count=200):
-        keys.append(key)
-    keys.sort()
-    return keys
+    return sorted(r.scan_iter(match="*", count=200))
 
 
 def _help_panel() -> Panel:

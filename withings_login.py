@@ -19,7 +19,7 @@ address is the one given here:
 import argparse
 import http.server
 import json
-import os
+import pathlib
 import secrets
 import sys
 import urllib.parse
@@ -30,7 +30,7 @@ import requests
 
 from jobs import withings
 
-CREDENTIALS_PATH = os.path.expanduser("~/.config/credentials.json")
+CREDENTIALS_PATH = pathlib.Path("~/.config/credentials.json").expanduser()
 #: An address on this machine, so the code never leaves it. It has to be the application's
 #: callback address at Withings, to the letter.
 REDIRECT_URI = "http://localhost:8642/"
@@ -108,7 +108,7 @@ def listen(redirect_uri: str) -> str | None:
 def exchange(
     code: str, client_id: str, client_secret: str, redirect_uri: str, post: Any = requests.post
 ) -> dict[str, Any]:
-    """The tokens for ``code``. Raises ``withings.Unavailable``."""
+    """The tokens for ``code``. Raises ``withings.UnavailableError``."""
     return withings.call(
         post,
         withings.OAUTH_URL,
@@ -123,10 +123,10 @@ def exchange(
     )
 
 
-def read_credentials(path: str = CREDENTIALS_PATH) -> tuple[str, str]:
+def read_credentials(path: pathlib.Path = CREDENTIALS_PATH) -> tuple[str, str]:
     """The application's id and secret, each empty where the file does not hold it."""
     try:
-        with open(path, encoding="utf-8") as handle:
+        with path.open(encoding="utf-8") as handle:
             credentials = json.load(handle)
     except (OSError, ValueError):
         return "", ""
@@ -169,7 +169,7 @@ def main() -> int:
         tokens = withings.Tokens()
         with tokens.locked():
             tokens.store(exchange(code, client_id, client_secret, arguments.redirect_uri))
-    except (ValueError, withings.Unavailable) as error:
+    except (ValueError, withings.UnavailableError) as error:
         print(f"not signed in: {error}", file=sys.stderr)
         return 1
     print(f"signed in; the tokens are in {tokens.path}, and the service reads them at its next sample")
