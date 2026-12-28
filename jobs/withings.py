@@ -281,7 +281,6 @@ class Tokens:
             self.refused = None
             return self.store(body)["access_token"]
 
-
     def _refused_lately(self, refresh: str) -> bool:
         if self.refused is None or self.refused[0] != refresh:
             return False

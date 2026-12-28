@@ -253,11 +253,7 @@ def build_measurement(config: Any, now: datetime.datetime | None = None) -> dict
     fetched_at = datetime.datetime.fromtimestamp(fetched_ms / 1000, datetime.UTC)
     age = now - fetched_at
 
-    limits = [
-        _with_countdown(limit, now)
-        for limit in utilization.get("limits") or []
-        if isinstance(limit, dict)
-    ]
+    limits = [_with_countdown(limit, now) for limit in utilization.get("limits") or [] if isinstance(limit, dict)]
     measurement = {
         "available": True,
         "fetched_at": fetched_at.isoformat(),

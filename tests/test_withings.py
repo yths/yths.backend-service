@@ -539,7 +539,7 @@ def test_an_account_without_measurements_is_still_an_answer() -> None:
 # The stream is read by whatever is on the machine. Who was measured, and by which device,
 # is nobody's to learn from it.
 def test_nothing_identifying_is_published() -> None:
-    (_measured, state), = withings.replay({}, [weigh_in(FIRST)])
+    ((_measured, state),) = withings.replay({}, [weigh_in(FIRST)])
     published = json.dumps(withings.build_measurement(state))
     for identifying in ("device-1", "hash-of-device-1", "Body+", "12"):
         assert identifying not in published.replace("2027-01-15", "")

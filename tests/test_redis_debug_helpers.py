@@ -4,6 +4,7 @@ import redis_debug
 
 # ---------- _stream_age ----------
 
+
 def test_stream_age_returns_question_mark_on_garbage() -> None:
     assert redis_debug._stream_age("not an eid") == "?"
     assert redis_debug._stream_age(None) == "?"
@@ -33,6 +34,7 @@ def test_stream_age_clamps_future_timestamps_to_zero() -> None:
 
 # ---------- _truncate ----------
 
+
 def test_truncate_short_string_passes_through() -> None:
     assert redis_debug._truncate("hello") == "hello"
 
@@ -48,6 +50,7 @@ def test_truncate_cuts_overlong_strings_with_ellipsis() -> None:
 
 
 # ---------- _format_measurement ----------
+
 
 def test_format_measurement_renders_json_dict_as_kv_pairs() -> None:
     out = redis_debug._format_measurement({b"measurement": b'{"a": 1, "b": "two"}'})
@@ -73,6 +76,7 @@ def test_format_measurement_with_empty_payload_returns_marker() -> None:
 
 
 # ---------- _decode ----------
+
 
 def test_decode_bytes_returns_utf8_string() -> None:
     assert redis_debug._decode(b"hello") == "hello"

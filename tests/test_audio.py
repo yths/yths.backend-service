@@ -10,7 +10,11 @@ from jobs import audio as audio_job
 
 
 def sink(
-    name: str, description: str, state: str = "SUSPENDED", mute: bool = False, percent: str = "46%",
+    name: str,
+    description: str,
+    state: str = "SUSPENDED",
+    mute: bool = False,
+    percent: str = "46%",
 ) -> dict[str, Any]:
     return {
         "name": name,
@@ -62,7 +66,9 @@ def test_audio_reads_first_channel_volume(audio: tuple[Mock, Mock], volume: int,
 
 @pytest.mark.parametrize("volume", [None, {}, {"front-left": {"value_percent": "nope%"}}, {"front-left": "46%"}])
 def test_audio_invalid_volume_publishes_fallback(
-    audio: tuple[Mock, Mock], caplog: pytest.LogCaptureFixture, volume: object,
+    audio: tuple[Mock, Mock],
+    caplog: pytest.LogCaptureFixture,
+    volume: object,
 ) -> None:
     redis, run = audio
     speakers = sink("speakers", "Speakers", mute=True) | {"volume": volume}
@@ -77,7 +83,9 @@ def test_audio_invalid_volume_publishes_fallback(
 
 @pytest.mark.parametrize("output", ["", "garbage", "{}"])
 def test_audio_unparseable_listing_publishes_fallback(
-    audio: tuple[Mock, Mock], caplog: pytest.LogCaptureFixture, output: str,
+    audio: tuple[Mock, Mock],
+    caplog: pytest.LogCaptureFixture,
+    output: str,
 ) -> None:
     redis, run = audio
     run.side_effect = [result(output), result("speakers\n")]
@@ -91,7 +99,9 @@ def test_audio_unparseable_listing_publishes_fallback(
 
 @pytest.mark.parametrize("command", ["list", "default"])
 def test_audio_command_failure_reports_stderr(
-    audio: tuple[Mock, Mock], caplog: pytest.LogCaptureFixture, command: str,
+    audio: tuple[Mock, Mock],
+    caplog: pytest.LogCaptureFixture,
+    command: str,
 ) -> None:
     redis, run = audio
     failure = result("", returncode=1, stderr="Failure: No such entity\n")

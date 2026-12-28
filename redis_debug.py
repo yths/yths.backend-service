@@ -6,6 +6,7 @@ Connects with the same environment variables as monitor.py:
     BACKEND_REDIS_PORT (default: 6379)
     BACKEND_REDIS_DB   (default: 1)
 """
+
 import argparse
 import json
 import os

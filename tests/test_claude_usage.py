@@ -30,10 +30,13 @@ def config(
                 "seven_day": {"utilization": 7, "resets_at": "2026-11-18T15:00:00+00:00"},
                 "extra_usage": {"is_enabled": False},
                 "limits": [
-                    {"kind": "session", "percent": 42, "severity": "normal",
-                     "resets_at": session_reset},
-                    {"kind": "weekly_all", "percent": 7, "severity": "normal",
-                     "resets_at": "2026-11-18T15:00:00+00:00"},
+                    {"kind": "session", "percent": 42, "severity": "normal", "resets_at": session_reset},
+                    {
+                        "kind": "weekly_all",
+                        "percent": 7,
+                        "severity": "normal",
+                        "resets_at": "2026-11-18T15:00:00+00:00",
+                    },
                 ],
             },
         },
@@ -70,7 +73,8 @@ def test_a_window_that_has_reset_since_the_fetch_is_stale() -> None:
 def test_figures_for_a_previous_login_are_not_shown() -> None:
     switched = config(cache_account="00000000-0000-0000-0000-000000000002")
     assert claude_usage.build_measurement(switched, NOW) == {
-        "available": False, "reason": "other_account",
+        "available": False,
+        "reason": "other_account",
     }
 
 
@@ -105,7 +109,8 @@ def live(monkeypatch: pytest.MonkeyPatch) -> claude_usage.LiveUsage:
 
 
 def test_the_job_publishes_to_the_claude_usage_stream(
-    monkeypatch: pytest.MonkeyPatch, live: claude_usage.LiveUsage,
+    monkeypatch: pytest.MonkeyPatch,
+    live: claude_usage.LiveUsage,
 ) -> None:
     monkeypatch.setattr(claude_usage, "read_config", config)
     r = Mock()
@@ -119,6 +124,7 @@ def test_the_job_publishes_to_the_claude_usage_stream(
 def test_a_torn_read_publishes_nothing(monkeypatch: pytest.MonkeyPatch, live: claude_usage.LiveUsage) -> None:
     def torn() -> Never:
         raise ValueError("Expecting value")
+
     monkeypatch.setattr(claude_usage, "read_config", torn)
     r = Mock()
     claude_usage.run(r)
@@ -218,7 +224,8 @@ def current_config() -> dict[str, Any]:
 
 @pytest.mark.parametrize("read", [old_config, lambda: None])
 def test_a_refused_token_is_the_reason_when_no_reading_is_current(
-    monkeypatch: pytest.MonkeyPatch, read: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    read: Any,
 ) -> None:
     monkeypatch.setattr(claude_usage, "read_config", read)
     assert refused(monkeypatch) == {"available": False, "reason": "token_rejected"}
@@ -283,9 +290,17 @@ def write_credentials(
     expires: datetime.datetime | None = None,
 ) -> str:
     expires = expires or NOW + datetime.timedelta(hours=1)
-    path.write_text(json.dumps({"claudeAiOauth": {
-        "accessToken": token, "refreshToken": "never-used", "expiresAt": int(expires.timestamp() * 1000),
-    }}))
+    path.write_text(
+        json.dumps(
+            {
+                "claudeAiOauth": {
+                    "accessToken": token,
+                    "refreshToken": "never-used",
+                    "expiresAt": int(expires.timestamp() * 1000),
+                }
+            }
+        )
+    )
     return str(path)
 
 

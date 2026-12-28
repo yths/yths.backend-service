@@ -67,6 +67,7 @@ def test_debian_simulates_an_upgrade_where_apt_check_is_missing() -> None:
             raise FileNotFoundError(argv[0])
         assert argv == ["apt-get", "--simulate", "dist-upgrade"]
         return _FakeProc("Reading package lists...\nInst libc6 [2.36-9] (2.36-10)\nInst zlib1g [1] (2)\nConf libc6\n")
+
     with patch("update_count.subprocess_safe.run", side_effect=run):
         assert update_count._debian() == 2
 
@@ -149,5 +150,6 @@ def test_a_missing_command_counts_as_zero_without_hiding_the_others() -> None:
         if argv[0] == "yay":
             raise FileNotFoundError(argv[0])
         return _FakeProc("linux\nmesa\n")
+
     with patch("update_count.subprocess_safe.run", side_effect=run):
         assert update_count._arch() == 2

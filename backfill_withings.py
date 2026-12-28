@@ -65,9 +65,7 @@ def main() -> int:
             return 1
 
     try:
-        counts = stream_rebuild.rebuild(
-            stream_rebuild.connect(), withings.STREAM, past, dry_run=arguments.dry_run
-        )
+        counts = stream_rebuild.rebuild(stream_rebuild.connect(), withings.STREAM, past, dry_run=arguments.dry_run)
     except redis.exceptions.RedisError as error:
         print(f"cannot rebuild the stream, it is as it was: {error}", file=sys.stderr)
         return 1

@@ -27,11 +27,18 @@ def battery(root: pathlib.Path, name: str, **files: object) -> pathlib.Path:
 
 
 THINKPAD = {
-    "status": "Discharging", "capacity": "84",
-    "energy_now": 19830000, "energy_full": 23470000, "energy_full_design": 23370000,
-    "power_now": 9915000, "voltage_now": 12259000, "cycle_count": 4,
-    "charge_control_start_threshold": 15, "charge_control_end_threshold": 85,
-    "technology": "Li-poly", "model_name": "01AV420",
+    "status": "Discharging",
+    "capacity": "84",
+    "energy_now": 19830000,
+    "energy_full": 23470000,
+    "energy_full_design": 23370000,
+    "power_now": 9915000,
+    "voltage_now": 12259000,
+    "cycle_count": 4,
+    "charge_control_start_threshold": 15,
+    "charge_control_end_threshold": 85,
+    "technology": "Li-poly",
+    "model_name": "01AV420",
 }
 
 
@@ -47,18 +54,32 @@ def test_a_discharging_battery_reports_health_draw_and_time_left(tmp_path: pathl
 
 
 def test_charging_counts_down_to_the_end_threshold_not_to_full(tmp_path: pathlib.Path) -> None:
-    files = dict(THINKPAD, status="Charging", energy_now=10000000, power_now=10000000,
-                 energy_full=20000000, charge_control_end_threshold=80)
+    files = dict(
+        THINKPAD,
+        status="Charging",
+        energy_now=10000000,
+        power_now=10000000,
+        energy_full=20000000,
+        charge_control_end_threshold=80,
+    )
     state = power_supply.read_battery(battery(tmp_path, "BAT0", **files))
     assert state["seconds_left"] == 2160  # (16 Wh - 10 Wh) / 10 W
 
 
 def test_charge_reporting_batteries_are_converted_to_energy(tmp_path: pathlib.Path) -> None:
-    state = power_supply.read_battery(battery(
-        tmp_path, "BAT0", status="Discharging", capacity="50", voltage_now=10000000,
-        charge_now=2000000, charge_full=4000000, charge_full_design=5000000,
-        current_now=-1000000,
-    ))
+    state = power_supply.read_battery(
+        battery(
+            tmp_path,
+            "BAT0",
+            status="Discharging",
+            capacity="50",
+            voltage_now=10000000,
+            charge_now=2000000,
+            charge_full=4000000,
+            charge_full_design=5000000,
+            current_now=-1000000,
+        )
+    )
     assert state["energy_now_wh"] == pytest.approx(20.0)
     assert state["health"] == pytest.approx(80.0)
     assert state["power_w"] == pytest.approx(10.0)
@@ -81,7 +102,9 @@ def test_only_batteries_count_and_any_discharging_one_leaves_the_grid(tmp_path: 
 
 def test_tlp_status_is_parsed() -> None:
     assert power_supply.parse_tlp_status(TLP_STAT_S) == {
-        "enabled": True, "profile": "performance/PRF", "power_source": "AC",
+        "enabled": True,
+        "profile": "performance/PRF",
+        "power_source": "AC",
     }
 
 
@@ -99,13 +122,13 @@ def test_a_failing_tlp_stat_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
 
     def timeout(*_args: object, **_kwargs: object) -> Never:
         raise subprocess.TimeoutExpired("tlp-stat", 10)
+
     monkeypatch.setattr(power_supply.subprocess_safe, "run", timeout)
     assert power_supply.read_tlp_status() is None
 
 
 def test_the_stream_carries_batteries_and_the_cached_tlp_status(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(power_supply, "read_batteries",
-                        lambda: (True, {"BAT0": {"capacity": "84", "status": "Full"}}))
+    monkeypatch.setattr(power_supply, "read_batteries", lambda: (True, {"BAT0": {"capacity": "84", "status": "Full"}}))
     monkeypatch.setitem(power_supply._cache, "tlp", {"profile": "performance/PRF"})
     r = Mock()
     power_supply.run(r)
@@ -116,4 +139,3 @@ def test_the_stream_carries_batteries_and_the_cached_tlp_status(monkeypatch: pyt
         "batteries": {"BAT0": {"capacity": "84", "status": "Full"}},
         "tlp": {"profile": "performance/PRF"},
     }
-

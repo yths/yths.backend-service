@@ -10,6 +10,7 @@ as the lowest-UID regular user (a UID in the range /etc/login.defs gives to
 regular users, with a real login shell) before counting updates, since
 checkupdates and yay refuse to run as root.
 """
+
 import json
 import logging
 import os
@@ -62,9 +63,7 @@ def _primary_user() -> pwd.struct_passwd | None:
     """Lowest-UID regular user with a real login shell, or None."""
     lowest, highest = _uid_range()
     candidates = [
-        e for e in pwd.getpwall()
-        if lowest <= e.pw_uid <= highest
-        and not e.pw_shell.endswith(("nologin", "false"))
+        e for e in pwd.getpwall() if lowest <= e.pw_uid <= highest and not e.pw_shell.endswith(("nologin", "false"))
     ]
     return min(candidates, key=lambda e: e.pw_uid) if candidates else None
 
@@ -78,8 +77,7 @@ def main() -> None:
             return
         os.execvp(
             "runuser",
-            ["runuser", "-u", user.pw_name, "--",
-             sys.executable, os.path.abspath(__file__)],
+            ["runuser", "-u", user.pw_name, "--", sys.executable, os.path.abspath(__file__)],
         )
 
     # None is "not known", which a count of 0 would hide: see update_count.UncountableError.
@@ -93,8 +91,11 @@ def main() -> None:
 
     try:
         r = redis.Redis(
-            host=HOST, port=PORT, db=DB,
-            socket_timeout=5, socket_connect_timeout=2,
+            host=HOST,
+            port=PORT,
+            db=DB,
+            socket_timeout=5,
+            socket_connect_timeout=2,
         )
         # Not trimmed here: the service trims the stream to its configured cap with its own
         # hourly entry, and a cap copied into this file would undo a larger one.

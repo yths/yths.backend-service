@@ -13,7 +13,7 @@ PORTFOLIO = "portfolio-1"
 #: What sc 1.4.0 prints, logged out, for ``sc broker overview --json``. Verbatim.
 NO_SESSION = json.loads(
     '{"ok":false,"command":"broker.overview","error":{"code":"no_session","message":"No active session. '
-    "Run 'sc login'.\"},\"hints\":[\"Run 'sc login' first to create a session.\"]}"
+    'Run \'sc login\'."},"hints":["Run \'sc login\' first to create a session."]}'
 )
 
 
@@ -207,4 +207,3 @@ def test_run_leaves_the_stream_alone_during_an_outage(monkeypatch: pytest.Monkey
     monkeypatch.setattr(portfolio, "publish", published)
     portfolio.run(Mock())
     published.assert_not_called()
-

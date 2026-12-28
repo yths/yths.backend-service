@@ -44,10 +44,12 @@ def test_the_connection_is_closed_when_the_request_fails(monkeypatch: pytest.Mon
 
 # A wrong OBS_PASSWORD raised out of the job and logged a traceback every second.
 def test_a_refusal_is_logged_once_not_every_tick(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     def refuse(**_kwargs: object) -> None:
         raise obsws_python.error.OBSSDKError("authentication failed")
+
     monkeypatch.setattr(broadcast.obsws_python, "ReqClient", refuse)
     with caplog.at_level(logging.WARNING, logger="jobs.broadcast"):
         for _ in range(3):
@@ -56,10 +58,12 @@ def test_a_refusal_is_logged_once_not_every_tick(
 
 
 def test_obs_closed_is_quiet_and_reported_as_not_running(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     def refused(**_kwargs: object) -> None:
         raise ConnectionRefusedError
+
     monkeypatch.setattr(broadcast.obsws_python, "ReqClient", refused)
     r = Mock()
     with caplog.at_level(logging.WARNING):
