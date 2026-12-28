@@ -24,15 +24,16 @@ Install the `runtime` group of [setup.toml](../setup.toml), and `hook` if you wa
 pacman hook in step 6. `python-schedule` and `python-obsws` are in the AUR:
 
 ```bash
-yay -S --needed valkey python-redis python-requests python-schedule python-gobject python-obsws
+yay -S --needed valkey python-redis python-requests python-schedule python-gobject python-obsws python-websocket-client
 yay -S --needed pacman-contrib
 ```
 
 On another distribution, install a Redis-compatible server and the Python packages
-`redis`, `requests`, `schedule`, `PyGObject` and `obsws-python` for the system interpreter
-the unit runs, `/usr/bin/python3`. The `updates` stream counts with the distribution's own
-package manager: pacman on Arch and its derivatives, apt on Debian and Ubuntu and theirs, dnf
-on Fedora and RHEL and theirs. Anywhere else it publishes `null`, not a count.
+`redis`, `requests`, `schedule`, `PyGObject`, `obsws-python` and `websocket-client` for the
+system interpreter the unit runs, `/usr/bin/python3`. The `updates` stream counts with the
+distribution's own package manager: pacman on Arch and its derivatives, apt on Debian and
+Ubuntu and theirs, dnf on Fedora and RHEL and theirs. Anywhere else it publishes `null`, not
+a count.
 
 Everything else the streams read is optional, and a stream without its program stays at an
 empty or default value: the end of [setup.toml](../setup.toml) lists which stream each one

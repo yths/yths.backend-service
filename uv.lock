@@ -80,6 +80,7 @@ dependencies = [
     { name = "requests" },
     { name = "rich" },
     { name = "schedule" },
+    { name = "websocket-client" },
 ]
 
 [package.dev-dependencies]
@@ -97,6 +98,7 @@ requires-dist = [
     { name = "requests" },
     { name = "rich" },
     { name = "schedule" },
+    { name = "websocket-client" },
 ]
 
 [package.metadata.requires-dev]

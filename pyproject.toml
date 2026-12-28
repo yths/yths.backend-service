@@ -15,6 +15,7 @@ dependencies = [
     "requests",
     "rich",
     "schedule",
+    "websocket-client",
 ]
 
 [dependency-groups]
