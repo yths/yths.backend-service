@@ -54,9 +54,9 @@ def main() -> int:
         client_id, client_secret = withings_login.read_credentials()
         try:
             if not client_id or not client_secret:
-                raise withings.Unavailable("not_configured")
+                raise withings.UnavailableError("not_configured")
             groups, _answered = withings.fetch(withings.Tokens(), client_id, client_secret, 0)
-        except withings.Unavailable as error:
+        except withings.UnavailableError as error:
             print(f"no history from Withings ({error}); the stream is left as it is", file=sys.stderr)
             return 1
         past = history(groups)

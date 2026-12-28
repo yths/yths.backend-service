@@ -2,6 +2,7 @@ import json
 import pathlib
 import pkgutil
 from collections.abc import Callable
+from unittest.mock import Mock
 
 import pytest
 import schedule
@@ -12,20 +13,20 @@ from jobs import health, power_supply, updates, vpn
 
 
 def test_absent_credentials_disable_rather_than_stop_the_service(tmp_path: pathlib.Path) -> None:
-    assert monitor.read_credentials(str(tmp_path / "missing.json")) == {}
+    assert monitor.read_credentials(tmp_path / "missing.json") == {}
 
 
 # A half-edited credentials file used to crash the service at start, in a restart loop.
 def test_malformed_credentials_are_reported_and_ignored(tmp_path: pathlib.Path) -> None:
     path = tmp_path / "credentials.json"
     path.write_text("{ not json")
-    assert monitor.read_credentials(str(path)) == {}
+    assert monitor.read_credentials(path) == {}
 
 
 def test_credentials_are_read(tmp_path: pathlib.Path) -> None:
     path = tmp_path / "credentials.json"
     path.write_text(json.dumps({"IPINFO_TOKEN": "token"}))
-    assert monitor.read_credentials(str(path)) == {"IPINFO_TOKEN": "token"}
+    assert monitor.read_credentials(path) == {"IPINFO_TOKEN": "token"}
 
 
 def finish(job: Callable[..., None]) -> None:
@@ -80,9 +81,10 @@ def test_scheduling_a_job_tells_health_how_often_to_expect_it(registry: health.R
 
 # Every stream a client reads has to be in health, or a stall of its job goes unseen.
 def test_every_scheduled_job_is_registered(registry: health.Registry, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(monitor, "schedule", schedule.Scheduler())
-    monkeypatch.setattr(monitor.bluetooth, "connect", lambda: None)
-    monitor.schedule_jobs(None, {})
+    scheduler = schedule.Scheduler()
+    monkeypatch.setattr(monitor, "schedule", scheduler)
+    monkeypatch.setattr("monitor.bluetooth.connect", lambda: None)
+    monitor.schedule_jobs(Mock(), {})
     streams = {module.name for module in pkgutil.iter_modules(jobs.__path__)}
     assert streams <= set(registry.intervals)
-    assert len(monitor.schedule.jobs) == len(registry.intervals)
+    assert len(scheduler.jobs) == len(registry.intervals)

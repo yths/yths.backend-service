@@ -31,7 +31,7 @@ def sink(
 @pytest.fixture
 def audio(monkeypatch: pytest.MonkeyPatch) -> tuple[Mock, Mock]:
     run = Mock()
-    monkeypatch.setattr(audio_job.subprocess_safe, "run", run)
+    monkeypatch.setattr("jobs.audio.subprocess_safe.run", run)
     return Mock(), run
 
 
@@ -44,7 +44,8 @@ def measurement(redis: Mock) -> dict[str, Any]:
     args, kwargs = redis.xadd.call_args
     assert args[0] == "audio"
     assert kwargs == {"maxlen": jobs.STREAM_MAXLEN, "approximate": True}
-    return json.loads(args[1]["measurement"])
+    published: dict[str, Any] = json.loads(args[1]["measurement"])
+    return published
 
 
 @pytest.mark.parametrize("volume", [0, 42, 100, 150])

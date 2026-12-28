@@ -95,7 +95,7 @@ def test_only_batteries_count_and_any_discharging_one_leaves_the_grid(tmp_path: 
     battery(tmp_path, "AC", online=1)
     battery(tmp_path, "BAT0", status="Not charging", capacity="84")
     battery(tmp_path, "BAT1", status="Discharging", capacity="85")
-    grid, batteries = power_supply.read_batteries(str(tmp_path))
+    grid, batteries = power_supply.read_batteries(tmp_path)
     assert sorted(batteries) == ["BAT0", "BAT1"]
     assert grid is False
 
@@ -113,17 +113,17 @@ def test_unrelated_output_is_no_tlp_status() -> None:
 
 
 def test_no_tlp_installed_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(power_supply.shutil, "which", lambda _name: None)
+    monkeypatch.setattr("jobs.power_supply.shutil.which", lambda _name: None)
     assert power_supply.read_tlp_status() is None
 
 
 def test_a_failing_tlp_stat_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(power_supply.shutil, "which", lambda _name: "/usr/bin/tlp-stat")
+    monkeypatch.setattr("jobs.power_supply.shutil.which", lambda _name: "/usr/bin/tlp-stat")
 
     def timeout(*_args: object, **_kwargs: object) -> Never:
         raise subprocess.TimeoutExpired("tlp-stat", 10)
 
-    monkeypatch.setattr(power_supply.subprocess_safe, "run", timeout)
+    monkeypatch.setattr("jobs.power_supply.subprocess_safe.run", timeout)
     assert power_supply.read_tlp_status() is None
 
 

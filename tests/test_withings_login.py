@@ -122,7 +122,7 @@ def test_the_code_is_exchanged_with_the_address_it_was_sent_to() -> None:
 def test_the_application_is_read_from_the_credentials(tmp_path: pathlib.Path) -> None:
     path = tmp_path / "credentials.json"
     path.write_text('{"WITHINGS_CLIENT_ID": "app", "WITHINGS_CLIENT_SECRET": "app-secret"}', encoding="utf-8")
-    assert withings_login.read_credentials(str(path)) == ("app", "app-secret")
+    assert withings_login.read_credentials(path) == ("app", "app-secret")
 
 
 @pytest.mark.parametrize("content", [None, "{not json", "[]", "{}", '{"WITHINGS_CLIENT_ID": null}'])
@@ -130,7 +130,7 @@ def test_credentials_that_are_not_there_are_empty(tmp_path: pathlib.Path, conten
     path = tmp_path / "credentials.json"
     if content is not None:
         path.write_text(content, encoding="utf-8")
-    assert withings_login.read_credentials(str(path))[0] == ""
+    assert withings_login.read_credentials(path)[0] == ""
 
 
 @pytest.fixture
@@ -145,7 +145,7 @@ def signing_in(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> dict[
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.setattr("sys.argv", ["withings_login.py"])
     monkeypatch.setattr(withings_login, "read_credentials", lambda: ("app", "app-secret"))
-    monkeypatch.setattr(withings_login.webbrowser, "open", seen["opened"].append)
+    monkeypatch.setattr("withings_login.webbrowser.open", seen["opened"].append)
     monkeypatch.setattr(withings_login, "listen", listen)
     monkeypatch.setattr(
         withings_login,

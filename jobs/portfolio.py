@@ -123,7 +123,9 @@ def build_measurement(envelope: Any) -> dict[str, Any]:
     data = envelope.get("data")
     result = data.get("result") if isinstance(data, dict) else None
     valuation = result.get("valuation") if isinstance(result, dict) else None
-    total = number(valuation.get("total")) if isinstance(valuation, dict) else None
+    if not isinstance(result, dict) or not isinstance(valuation, dict):
+        return _unavailable("bad_response")
+    total = number(valuation.get("total"))
     if total is None:
         return _unavailable("bad_response")
 

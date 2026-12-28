@@ -55,8 +55,8 @@ def test_the_location_records_whether_it_was_taken_through_the_vpn(monkeypatch: 
             {"results": {"sunrise": "07:24:14", "sunset": "18:18:08"}},
         ]
     )
-    monkeypatch.setattr(location.requests, "get", lambda *_a, **_k: Mock(json=lambda: next(responses)))
-    monkeypatch.setattr(location.vpn, "connected", lambda: True)
+    monkeypatch.setattr("jobs.location.requests.get", lambda *_a, **_k: Mock(json=lambda: next(responses)))
+    monkeypatch.setattr("jobs.location.vpn.connected", lambda: True)
     r = Mock()
     location.run(r, token="token")
     measurement = json.loads(r.xadd.call_args[0][1]["measurement"])
@@ -78,8 +78,8 @@ def test_the_token_is_sent_as_a_header_not_in_the_url(monkeypatch: pytest.Monkey
         calls.append((url, kwargs))
         return Mock(json=lambda: next(responses))
 
-    monkeypatch.setattr(location.requests, "get", get)
-    monkeypatch.setattr(location.vpn, "connected", lambda: False)
+    monkeypatch.setattr("jobs.location.requests.get", get)
+    monkeypatch.setattr("jobs.location.vpn.connected", lambda: False)
     location.run(Mock(), token="secret")
     url, kwargs = calls[0]
     assert "secret" not in url
@@ -87,7 +87,7 @@ def test_the_token_is_sent_as_a_header_not_in_the_url(monkeypatch: pytest.Monkey
 
 
 def test_a_failed_lookup_publishes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(location.requests, "get", lambda *_a, **_k: Mock(json=dict))
+    monkeypatch.setattr("jobs.location.requests.get", lambda *_a, **_k: Mock(json=dict))
     r = Mock()
     location.run(r, token="token")
     r.xadd.assert_not_called()
@@ -96,21 +96,21 @@ def test_a_failed_lookup_publishes_nothing(monkeypatch: pytest.MonkeyPatch) -> N
 def test_the_default_route_is_read_from_the_kernel(tmp_path: pathlib.Path) -> None:
     path = tmp_path / "route"
     path.write_text(ROUTES)
-    assert location.default_route(str(path)) == ("wlan0", "0101A8C0")
+    assert location.default_route(path) == ("wlan0", "0101A8C0")
 
 
 # With a cable plugged in beside Wi-Fi there are two default routes, and traffic takes one.
 def test_the_default_route_is_the_one_with_the_lowest_metric(tmp_path: pathlib.Path) -> None:
     path = tmp_path / "route"
     path.write_text(ROUTES + "enp0s31f6\t00000000\t010AA8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n")
-    assert location.default_route(str(path)) == ("enp0s31f6", "010AA8C0")
+    assert location.default_route(path) == ("enp0s31f6", "010AA8C0")
 
 
 def test_no_default_route_is_no_route(tmp_path: pathlib.Path) -> None:
     path = tmp_path / "route"
     path.write_text(ROUTES.splitlines()[0] + "\n")
-    assert location.default_route(str(path)) is None
-    assert location.default_route(str(tmp_path / "missing")) is None
+    assert location.default_route(path) is None
+    assert location.default_route(tmp_path / "missing") is None
 
 
 def test_the_first_tick_looks_up(schedule: tuple[location.Schedule, Network, Clock]) -> None:
@@ -194,8 +194,8 @@ def test_the_job_asks_nothing_between_lookups(monkeypatch: pytest.MonkeyPatch) -
         ]
     )
     get = Mock(side_effect=lambda *_a, **_k: Mock(json=lambda: next(responses)))
-    monkeypatch.setattr(location.requests, "get", get)
-    monkeypatch.setattr(location.vpn, "connected", lambda: False)
+    monkeypatch.setattr("jobs.location.requests.get", get)
+    monkeypatch.setattr("jobs.location.vpn.connected", lambda: False)
     r = Mock()
     for _ in range(3):
         location.run(r, token="token")
@@ -207,7 +207,7 @@ def test_the_job_asks_nothing_between_lookups(monkeypatch: pytest.MonkeyPatch) -
 def test_an_outage_is_logged_once(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     clock = Clock()
     monkeypatch.setattr(location, "_schedule", location.Schedule(network=lambda: HOME, clock=clock))
-    monkeypatch.setattr(location.requests, "get", lambda *_a, **_k: Mock(json=dict))
+    monkeypatch.setattr("jobs.location.requests.get", lambda *_a, **_k: Mock(json=dict))
     with caplog.at_level("INFO", logger="jobs.location"):
         for _ in range(3):
             location.run(Mock(), token="token")

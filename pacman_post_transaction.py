@@ -14,6 +14,7 @@ checkupdates and yay refuse to run as root.
 import json
 import logging
 import os
+import pathlib
 import pwd
 import sys
 
@@ -22,7 +23,7 @@ import redis.exceptions
 
 # Allow the import below to find update_count whether the script is run
 # from the repo or installed alongside it to /usr/local/bin/.
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, str(pathlib.Path(__file__).absolute().parent))
 import update_count
 
 logger = logging.getLogger("pacman-redis-updates")
@@ -32,12 +33,12 @@ PORT = int(os.environ.get("BACKEND_REDIS_PORT", "6379"))
 DB = int(os.environ.get("BACKEND_REDIS_DB", "1"))
 
 
-LOGIN_DEFS = "/etc/login.defs"
+LOGIN_DEFS = pathlib.Path("/etc/login.defs")
 #: What useradd falls back to where login.defs does not say, and what most distributions ship.
 DEFAULT_UID_RANGE = (1000, 60000)
 
 
-def _uid_range(path: str = LOGIN_DEFS) -> tuple[int, int]:
+def _uid_range(path: pathlib.Path = LOGIN_DEFS) -> tuple[int, int]:
     """The UIDs this distribution gives to regular users, both ends included.
 
     ``UID_MIN`` and ``UID_MAX`` of login.defs are the distribution's own statement of it:
@@ -46,7 +47,7 @@ def _uid_range(path: str = LOGIN_DEFS) -> tuple[int, int]:
     """
     found: dict[str, int] = {}
     try:
-        with open(path, encoding="utf-8", errors="replace") as handle:
+        with path.open(encoding="utf-8", errors="replace") as handle:
             for line in handle:
                 fields = line.split("#", 1)[0].split()
                 if len(fields) == 2 and fields[0] in ("UID_MIN", "UID_MAX"):
@@ -77,7 +78,7 @@ def main() -> None:
             return
         os.execvp(
             "runuser",
-            ["runuser", "-u", user.pw_name, "--", sys.executable, os.path.abspath(__file__)],
+            ["runuser", "-u", user.pw_name, "--", sys.executable, str(pathlib.Path(__file__).absolute())],
         )
 
     # None is "not known", which a count of 0 would hide: see update_count.UncountableError.

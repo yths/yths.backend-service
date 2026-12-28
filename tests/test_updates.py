@@ -14,7 +14,8 @@ def published(side_effect: object = None, return_value: int = 0) -> dict[str, ob
         updates.run(r)
     stream, fields = r.xadd.call_args.args
     assert stream == "updates"
-    return json.loads(fields["measurement"])
+    measurement: dict[str, object] = json.loads(fields["measurement"])
+    return measurement
 
 
 def test_the_count_is_published() -> None:

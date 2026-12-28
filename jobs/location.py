@@ -13,6 +13,7 @@ then less and less often.
 
 import datetime
 import logging
+import pathlib
 import time
 from typing import Any
 
@@ -32,15 +33,15 @@ REFRESH_EVERY = datetime.timedelta(hours=1)
 #: ``REFRESH_EVERY``.
 RETRY_AFTER = datetime.timedelta(seconds=30)
 
-ROUTES = "/proc/net/route"
+ROUTES = pathlib.Path("/proc/net/route")
 _DESTINATION, _GATEWAY, _METRIC, _MASK = 1, 2, 6, 7
 
 
-def default_route(path: str = ROUTES) -> tuple[str, str] | None:
+def default_route(path: pathlib.Path = ROUTES) -> tuple[str, str] | None:
     """``(interface, gateway)`` of the IPv4 default route the kernel prefers, or ``None``."""
     best: tuple[int, str, str] | None = None
     try:
-        with open(path, encoding="ascii") as handle:
+        with path.open(encoding="ascii") as handle:
             rows = [line.split() for line in handle.readlines()[1:]]
     except (OSError, ValueError):
         return None
@@ -63,8 +64,7 @@ def carrier_changes(interface: str) -> str | None:
     tells a move from one to the other apart from staying put.
     """
     try:
-        with open(f"/sys/class/net/{interface}/carrier_changes", encoding="ascii") as handle:
-            return handle.read().strip()
+        return pathlib.Path("/sys/class/net", interface, "carrier_changes").read_text(encoding="ascii").strip()
     except OSError:
         return None
 

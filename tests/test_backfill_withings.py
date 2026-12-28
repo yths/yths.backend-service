@@ -102,7 +102,7 @@ def test_removing_asks_withings_nothing(script: dict[str, Mock], monkeypatch: py
 # the run before it.
 @pytest.mark.parametrize(
     "outcome",
-    [withings.Unavailable("login_required", "no tokens"), withings.Unavailable("unreachable"), ([], SECOND)],
+    [withings.UnavailableError("login_required", "no tokens"), withings.UnavailableError("unreachable"), ([], SECOND)],
 )
 def test_without_a_history_the_stream_is_not_touched(
     script: dict[str, Mock], capsys: pytest.CaptureFixture[str], outcome: Any

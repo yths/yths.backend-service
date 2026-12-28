@@ -7,7 +7,7 @@ client holding a raw target can compare it without this side rounding to a perce
 """
 
 import logging
-import os
+import pathlib
 from typing import Any
 
 import redis
@@ -16,18 +16,17 @@ from jobs import publish
 
 logger = logging.getLogger(__name__)
 
-BACKLIGHT_ROOT = "/sys/class/backlight"
+BACKLIGHT_ROOT = pathlib.Path("/sys/class/backlight")
 
 
-def _number(directory: str, name: str) -> int | None:
+def _number(directory: pathlib.Path, name: str) -> int | None:
     try:
-        with open(os.path.join(directory, name)) as handle:
-            return int(handle.read().strip())
+        return int((directory / name).read_text().strip())
     except (OSError, ValueError):
         return None
 
 
-def read_device(directory: str) -> dict[str, Any] | None:
+def read_device(directory: pathlib.Path) -> dict[str, Any] | None:
     """``{"brightness", "max_brightness"}`` for one device, or ``None`` when either is
     unreadable. ``actual_brightness`` is the level the hardware reports and is preferred;
     ``brightness`` is the one last requested, which some drivers are the only source of."""
@@ -40,14 +39,14 @@ def read_device(directory: str) -> dict[str, Any] | None:
     return {"brightness": brightness, "max_brightness": maximum}
 
 
-def read_devices(root: str = BACKLIGHT_ROOT) -> dict[str, dict[str, Any]]:
+def read_devices(root: pathlib.Path = BACKLIGHT_ROOT) -> dict[str, dict[str, Any]]:
     """``{device: state}`` for every readable backlight under ``root``; empty on a machine
     without one, such as a desktop driving external monitors only."""
     devices = {}
-    for name in sorted(os.listdir(root)):
-        state = read_device(os.path.join(root, name))
+    for directory in sorted(root.iterdir()):
+        state = read_device(directory)
         if state is not None:
-            devices[name] = state
+            devices[directory.name] = state
     return devices
 
 

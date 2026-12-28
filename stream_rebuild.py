@@ -14,7 +14,7 @@ the entries of the first, to replace them.
 import json
 import math
 import os
-from typing import Any
+from typing import Any, cast
 
 import redis
 import redis.client
@@ -83,7 +83,8 @@ def rebuild(
 
     def write(pipe: redis.client.Pipeline) -> None:
         nonlocal counts
-        existing: list[Entry] = pipe.xrange(stream)
+        # Bytes, because no client here is made with decode_responses.
+        existing = cast("list[Entry]", pipe.xrange(stream))
         entries = rebuilt(existing, past)
         kept = sum(1 for entry in existing if not is_backfilled(entry[1]))
         counts = (kept, len(entries) - kept, len(existing) - kept)
@@ -93,7 +94,7 @@ def rebuild(
         pipe.delete(stream)
         for entry_id, fields in entries:
             # No cap here: the service trims at its next write, to the cap it is configured with.
-            pipe.xadd(stream, fields, id=entry_id)
+            pipe.xadd(stream, cast("dict[Any, Any]", fields), id=entry_id)
 
     r.transaction(write, stream)
     return counts

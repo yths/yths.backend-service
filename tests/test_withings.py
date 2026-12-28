@@ -1,8 +1,7 @@
 import json
-import os
 import pathlib
 import stat
-from typing import Any
+from typing import Any, cast
 from unittest.mock import Mock
 
 import pytest
@@ -80,7 +79,7 @@ class Api:
     """The two endpoints: answers what it was told to, in order, and keeps what it was sent."""
 
     def __init__(self) -> None:
-        self.answers: dict[str, list[Any]] = {withings.OAUTH_URL: [], withings.MEASURE_URL: []}
+        self.answers: dict[str, list[Response | Exception]] = {withings.OAUTH_URL: [], withings.MEASURE_URL: []}
         self.sent: list[tuple[str, dict[str, Any], dict[str, str]]] = []
 
     def __call__(self, url: str, *, data: dict[str, Any], headers: dict[str, str], timeout: float) -> Response:
@@ -124,13 +123,13 @@ def clock() -> Clock:
 @pytest.fixture
 def tokens(tmp_path: pathlib.Path, api: Api, clock: Clock) -> withings.Tokens:
     """A login that is good for three more hours."""
-    login = withings.Tokens(str(tmp_path / "state" / "withings.json"), post=api, clock=clock)
+    login = withings.Tokens(tmp_path / "state" / "withings.json", post=api, clock=clock)
     with login.locked():
         login.store({"access_token": "access-1", "refresh_token": "refresh-1", "expires_in": 10800})
     return login
 
 
-def reasons(error: pytest.ExceptionInfo[withings.Unavailable]) -> str:
+def reasons(error: pytest.ExceptionInfo[withings.UnavailableError]) -> str:
     return error.value.reason
 
 
@@ -158,7 +157,7 @@ def test_the_body_of_a_successful_answer_is_returned(api: Api) -> None:
 )
 def test_a_status_that_is_not_success_is_the_reason_there_is_no_answer(api: Api, status: int, reason: str) -> None:
     api.measures(failure(status))
-    with pytest.raises(withings.Unavailable) as error:
+    with pytest.raises(withings.UnavailableError) as error:
         withings.call(api, withings.MEASURE_URL, {})
     assert reasons(error) == reason
 
@@ -179,7 +178,7 @@ def test_a_status_that_is_not_success_is_the_reason_there_is_no_answer(api: Api,
 )
 def test_an_answer_that_is_none_is_the_reason_too(api: Api, reply: Any, reason: str) -> None:
     api.measures(reply)
-    with pytest.raises(withings.Unavailable) as error:
+    with pytest.raises(withings.UnavailableError) as error:
         withings.call(api, withings.MEASURE_URL, {})
     assert reasons(error) == reason
 
@@ -188,7 +187,7 @@ def test_an_answer_that_is_none_is_the_reason_too(api: Api, reply: Any, reason: 
 # for, and the request holds the client secret and the refresh token.
 def test_a_failed_request_is_described_without_what_was_sent(api: Api) -> None:
     api.oauth(requests.ConnectionError("POST client_secret=app-secret&refresh_token=refresh-1 failed"))
-    with pytest.raises(withings.Unavailable) as error:
+    with pytest.raises(withings.UnavailableError) as error:
         withings.call(api, withings.OAUTH_URL, {"client_secret": "app-secret", "refresh_token": "refresh-1"})
     assert "app-secret" not in str(error.value)
     assert "refresh-1" not in str(error.value)
@@ -199,21 +198,21 @@ def test_a_failed_request_is_described_without_what_was_sent(api: Api) -> None:
 
 # The file is a year's access to somebody's health measurements.
 def test_the_tokens_are_readable_by_their_owner_alone(tokens: withings.Tokens) -> None:
-    assert stat.S_IMODE(os.stat(tokens.path).st_mode) == 0o600
-    assert stat.S_IMODE(os.stat(os.path.dirname(tokens.path)).st_mode) == 0o700
-    assert not os.path.exists(tokens.path + ".tmp")
+    assert stat.S_IMODE(tokens.path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(tokens.path.parent.stat().st_mode) == 0o700
+    assert not tokens.path.with_name("withings.json.tmp").exists()
 
 
 @pytest.mark.parametrize("content", ["", "{not json", "[1, 2]", '{"access_token": "a"}', '{"refresh_token": ""}'])
 def test_a_file_without_both_tokens_is_no_login(tmp_path: pathlib.Path, content: str) -> None:
     path = tmp_path / "withings.json"
     path.write_text(content, encoding="utf-8")
-    assert withings.Tokens(str(path)).read() is None
+    assert withings.Tokens(path).read() is None
 
 
 def test_without_a_login_nothing_is_asked(tmp_path: pathlib.Path, api: Api) -> None:
-    login = withings.Tokens(str(tmp_path / "withings.json"), post=api)
-    with pytest.raises(withings.Unavailable) as error:
+    login = withings.Tokens(tmp_path / "withings.json", post=api)
+    with pytest.raises(withings.UnavailableError) as error:
         login.access_token("app", "app-secret")
     assert reasons(error) == "login_required"
     assert api.sent == []
@@ -270,7 +269,7 @@ def test_a_refused_refresh_token_is_not_sent_again_at_every_run(
     clock.now += 10800
     api.oauth(failure(401))
     for _ in range(3):
-        with pytest.raises(withings.Unavailable) as error:
+        with pytest.raises(withings.UnavailableError) as error:
             tokens.access_token("app", "app-secret")
         assert reasons(error) == "login_required"
         clock.now += 600
@@ -285,7 +284,7 @@ def test_a_refused_refresh_token_is_tried_once_more_after_an_hour(
 ) -> None:
     clock.now += 10800
     api.oauth(failure(503), tokens_answer(2))
-    with pytest.raises(withings.Unavailable):
+    with pytest.raises(withings.UnavailableError):
         tokens.access_token("app", "app-secret")
 
     clock.now += withings.RETRY_REFUSED.total_seconds()
@@ -296,7 +295,7 @@ def test_a_refused_refresh_token_is_tried_once_more_after_an_hour(
 def test_a_new_sign_in_is_used_at_once(tokens: withings.Tokens, api: Api, clock: Clock) -> None:
     clock.now += 10800
     api.oauth(failure(401))
-    with pytest.raises(withings.Unavailable):
+    with pytest.raises(withings.UnavailableError):
         tokens.access_token("app", "app-secret")
 
     with tokens.locked():
@@ -312,7 +311,7 @@ def test_a_refresh_that_could_not_be_asked_is_not_a_refusal(
 ) -> None:
     clock.now += 10800
     api.oauth(reply, tokens_answer(2))
-    with pytest.raises(withings.Unavailable) as error:
+    with pytest.raises(withings.UnavailableError) as error:
         tokens.access_token("app", "app-secret")
     assert reasons(error) in withings.SELF_MENDING
 
@@ -322,7 +321,7 @@ def test_a_refresh_that_could_not_be_asked_is_not_a_refusal(
 def test_an_answer_without_tokens_leaves_the_login_as_it_was(tokens: withings.Tokens, api: Api, clock: Clock) -> None:
     clock.now += 10800
     api.oauth(answer(userid="user-1"))
-    with pytest.raises(withings.Unavailable):
+    with pytest.raises(withings.UnavailableError):
         tokens.access_token("app", "app-secret")
 
     stored = tokens.read()
@@ -365,14 +364,14 @@ def test_every_page_of_an_answer_is_read(api: Api) -> None:
 def test_pages_that_do_not_end_are_given_up(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(withings, "MAX_PAGES", 3)
     api.measures(*[measured(weigh_in(FIRST), more=1, offset=1) for _ in range(3)])
-    with pytest.raises(withings.Unavailable) as error:
+    with pytest.raises(withings.UnavailableError) as error:
         withings.fetch_groups(api, "access-1", 0)
     assert reasons(error) == "bad_response"
 
 
 def test_an_answer_without_groups_is_not_an_account_without_measurements(api: Api) -> None:
     api.measures(answer(updatetime=THIRD))
-    with pytest.raises(withings.Unavailable) as error:
+    with pytest.raises(withings.UnavailableError) as error:
         withings.fetch_groups(api, "access-1", 0)
     assert reasons(error) == "bad_response"
 
@@ -396,7 +395,7 @@ def test_a_token_refused_with_the_measurements_is_replaced_and_the_question_repe
 def test_a_new_token_refused_as_well_needs_a_sign_in(tokens: withings.Tokens, api: Api) -> None:
     api.measures(failure(401), failure(401))
     api.oauth(tokens_answer(2))
-    with pytest.raises(withings.Unavailable) as error:
+    with pytest.raises(withings.UnavailableError) as error:
         withings.fetch(tokens, "app", "app-secret", 0)
     assert reasons(error) == "login_required"
 
@@ -702,7 +701,7 @@ def test_a_reading_follows_the_reason_there_was_none(tokens: withings.Tokens, ap
 def test_without_an_application_the_stream_says_so_once(tokens: withings.Tokens, api: Api, stream: Stream) -> None:
     sync = withings.Sync(tokens)
     for _ in range(3):
-        sync.tick(stream, None, "")
+        sync.tick(cast("redis.Redis", stream), None, "")
 
     assert stream.entries == [{"available": False, "reason": "not_configured"}]
     assert api.sent == []
@@ -784,4 +783,4 @@ def test_run_samples_with_the_credentials_it_is_given(monkeypatch: pytest.Monkey
 
 def test_the_tokens_are_kept_with_the_user_s_state(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("XDG_STATE_HOME", "/somewhere/state")
-    assert withings.state_path() == "/somewhere/state/yths.backend-service/withings.json"
+    assert withings.state_path() == pathlib.Path("/somewhere/state/yths.backend-service/withings.json")

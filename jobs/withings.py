@@ -28,8 +28,9 @@ import fcntl
 import json
 import logging
 import os
+import pathlib
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 import redis
@@ -149,7 +150,7 @@ SELF_MENDING = frozenset({"unreachable", "rate_limited"})
 State = dict[str, tuple[int, float]]
 
 
-class Unavailable(Exception):
+class UnavailableError(Exception):
     """There is no measurement to be had, for ``reason``, which is the payload's."""
 
     def __init__(self, reason: str, detail: str = "") -> None:
@@ -159,7 +160,7 @@ class Unavailable(Exception):
 
 
 def call(post: Any, url: str, data: dict[str, Any], token: str | None = None) -> dict[str, Any]:
-    """The ``body`` of a successful answer of the API. Raises ``Unavailable`` for any other.
+    """The ``body`` of a successful answer of the API. Raises ``UnavailableError`` for any other.
 
     Withings reports a failure in the ``status`` of the answer and says little about it on
     purpose, so anything that is not a refused login, a rate limit or a timeout is ``error``.
@@ -168,42 +169,44 @@ def call(post: Any, url: str, data: dict[str, Any], token: str | None = None) ->
     try:
         response = post(url, data=data, headers=headers, timeout=REQUEST_TIMEOUT)
     except requests.RequestException as error:
-        raise Unavailable("unreachable", type(error).__name__) from error
+        raise UnavailableError("unreachable", type(error).__name__) from error
     if response.status_code == 429:
-        raise Unavailable("rate_limited")
+        raise UnavailableError("rate_limited")
     if response.status_code >= 500:
-        raise Unavailable("unreachable", f"HTTP {response.status_code}")
+        raise UnavailableError("unreachable", f"HTTP {response.status_code}")
     try:
         answer = response.json()
     except ValueError as error:
-        raise Unavailable("bad_response", f"HTTP {response.status_code} without JSON") from error
+        raise UnavailableError("bad_response", f"HTTP {response.status_code} without JSON") from error
     status = answer.get("status") if isinstance(answer, dict) else None
     if not isinstance(status, int) or isinstance(status, bool):
-        raise Unavailable("bad_response", "no status")
+        raise UnavailableError("bad_response", "no status")
     if status == 0:
         body = answer.get("body")
         if not isinstance(body, dict):
-            raise Unavailable("bad_response", "no body")
+            raise UnavailableError("bad_response", "no body")
         return body
     if status in AUTHENTICATION_FAILED:
-        raise Unavailable("login_required", f"status {status}")
+        raise UnavailableError("login_required", f"status {status}")
     if status == TOO_MANY_REQUESTS:
-        raise Unavailable("rate_limited")
+        raise UnavailableError("rate_limited")
     if status == TIMEOUT:
-        raise Unavailable("unreachable", "status 522")
-    raise Unavailable("error", f"status {status}")
+        raise UnavailableError("unreachable", "status 522")
+    raise UnavailableError("error", f"status {status}")
 
 
-def state_path() -> str:
+def state_path() -> pathlib.Path:
     """Where the tokens are kept: state the service rewrites, not configuration a person edits."""
-    base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
-    return os.path.join(base, "yths.backend-service", "withings.json")
+    base = pathlib.Path(os.environ.get("XDG_STATE_HOME") or "~/.local/state").expanduser()
+    return base / "yths.backend-service" / "withings.json"
 
 
 class Tokens:
     """The login: an access token, the refresh token that replaces both, and their file."""
 
-    def __init__(self, path: str | None = None, post: Any = requests.post, clock: Any = time.time) -> None:
+    def __init__(
+        self, path: pathlib.Path | None = None, post: Any = requests.post, clock: Callable[[], float] = time.time
+    ) -> None:
         self.path = path or state_path()
         self.post = post
         self.clock = clock
@@ -214,15 +217,15 @@ class Tokens:
     @contextlib.contextmanager
     def locked(self) -> Iterator[None]:
         """Hold the file against the other processes that refresh: the service and the scripts."""
-        os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
-        with open(self.path + ".lock", "a", encoding="ascii") as handle:
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with self.path.with_name(self.path.name + ".lock").open("a", encoding="ascii") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
             yield
 
     def read(self) -> dict[str, Any] | None:
         """The stored tokens, or ``None`` when there are none that could be used."""
         try:
-            with open(self.path, encoding="utf-8") as handle:
+            with self.path.open(encoding="utf-8") as handle:
                 stored = json.load(handle)
         except (OSError, ValueError):
             return None
@@ -236,16 +239,16 @@ class Tokens:
         """Keep the tokens of ``body``, the answer to a token request; returns what was stored."""
         access, refresh, lifetime = body.get("access_token"), body.get("refresh_token"), body.get("expires_in")
         if not isinstance(access, str) or not isinstance(refresh, str) or not access or not refresh:
-            raise Unavailable("bad_response", "an answer without tokens")
+            raise UnavailableError("bad_response", "an answer without tokens")
         seconds = lifetime if isinstance(lifetime, (int, float)) and not isinstance(lifetime, bool) else 0
         stored = {"access_token": access, "refresh_token": refresh, "expires_at": self.clock() + seconds}
-        temporary = self.path + ".tmp"
+        temporary = self.path.with_name(self.path.name + ".tmp")
         # Created 0600 rather than chmod'ed after, and moved into place whole: the tokens are
         # never readable by others, and never half-written where the next read finds them.
         descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             json.dump(stored, handle)
-        os.replace(temporary, self.path)
+        temporary.replace(self.path)
         return stored
 
     def access_token(self, client_id: str, client_secret: str, *, force: bool = False) -> str:
@@ -253,14 +256,14 @@ class Tokens:
         with self.locked():
             stored = self.read()
             if stored is None:
-                raise Unavailable("login_required", "no tokens; run withings_login.py")
+                raise UnavailableError("login_required", "no tokens; run withings_login.py")
             expires_at = stored.get("expires_at")
             fresh = isinstance(expires_at, (int, float)) and expires_at - EXPIRY_MARGIN.total_seconds() > self.clock()
             if fresh and not force:
-                return stored["access_token"]
+                return str(stored["access_token"])
             refresh = stored["refresh_token"]
             if self._refused_lately(refresh):
-                raise Unavailable("login_required", "the refresh token was refused")
+                raise UnavailableError("login_required", "the refresh token was refused")
             try:
                 body = call(
                     self.post,
@@ -273,13 +276,13 @@ class Tokens:
                         "refresh_token": refresh,
                     },
                 )
-            except Unavailable as error:
+            except UnavailableError as error:
                 if error.reason in SELF_MENDING:
                     raise
                 self.refused = (refresh, self.clock())
-                raise Unavailable("login_required", f"the refresh token was refused ({error.detail})") from error
+                raise UnavailableError("login_required", f"the refresh token was refused ({error.detail})") from error
             self.refused = None
-            return self.store(body)["access_token"]
+            return str(self.store(body)["access_token"])
 
     def _refused_lately(self, refresh: str) -> bool:
         if self.refused is None or self.refused[0] != refresh:
@@ -296,15 +299,15 @@ def fetch_groups(post: Any, token: str, since: int) -> tuple[list[Any], int | No
         body = call(post, MEASURE_URL, data, token)
         page = body.get("measuregrps")
         if not isinstance(page, list):
-            raise Unavailable("bad_response", "no measure groups")
+            raise UnavailableError("bad_response", "no measure groups")
         groups.extend(page)
         if answered is None:
-            with contextlib.suppress(TypeError, ValueError):
-                answered = int(body.get("updatetime"))
+            with contextlib.suppress(KeyError, TypeError, ValueError):
+                answered = int(body["updatetime"])
         if not body.get("more"):
             return groups, answered
         data = {**data, "offset": body.get("offset")}
-    raise Unavailable("bad_response", "the measure groups do not end")
+    raise UnavailableError("bad_response", "the measure groups do not end")
 
 
 def fetch(tokens: Tokens, client_id: str, client_secret: str, since: int) -> tuple[list[Any], int | None]:
@@ -312,7 +315,7 @@ def fetch(tokens: Tokens, client_id: str, client_secret: str, since: int) -> tup
     token = tokens.access_token(client_id, client_secret)
     try:
         return fetch_groups(tokens.post, token, since)
-    except Unavailable as error:
+    except UnavailableError as error:
         if error.reason != "login_required":
             raise
         # A token refused before its time, such as one withdrawn in the account: once more
@@ -442,7 +445,9 @@ class Sync:
         """Take up the stream's last reading, so a restart neither repeats nor forgets."""
         state: State | None = None
         published: dict[str, Any] | None = None
-        for _entry_id, fields in r.xrevrange(STREAM, count=RESUME_SCAN):
+        for _entry_id, fields in r.xrevrange(STREAM, count=RESUME_SCAN) or []:
+            if not fields:
+                continue
             try:
                 measurement = json.loads(fields[b"measurement"])
             except (KeyError, ValueError):
@@ -462,11 +467,11 @@ class Sync:
         self.since = max((measured for measured, _value in self.state.values()), default=0)
 
     def collect(self, client_id: str | None, client_secret: str | None) -> list[dict[str, Any]]:
-        """The readings there are to publish, oldest first. Raises ``Unavailable``."""
+        """The readings there are to publish, oldest first. Raises ``UnavailableError``."""
         if self.state is None:
-            raise Unavailable("unreachable", "the stream has not been read yet")
+            raise UnavailableError("unreachable", "the stream has not been read yet")
         if not client_id or not client_secret:
-            raise Unavailable("not_configured")
+            raise UnavailableError("not_configured")
         groups, answered = fetch(self.tokens, client_id, client_secret, self.since)
         first_sync = not self.state
         snapshots = [build_measurement(snapshot) for _measured, snapshot in replay(self.state, groups)]
@@ -487,7 +492,7 @@ class Sync:
                 return
         try:
             measurements = self.collect(client_id, client_secret)
-        except Unavailable as error:
+        except UnavailableError as error:
             self._log(error.reason, error.detail)
             if error.reason in SELF_MENDING:
                 return

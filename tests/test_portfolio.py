@@ -135,7 +135,9 @@ def test_a_rate_limit_is_waited_out_for_as_long_as_it_says() -> None:
 
     clock.now += 1
     ask.return_value = overview()
-    assert sampler.sample()["available"] is True
+    sample = sampler.sample()
+    assert sample is not None
+    assert sample["available"] is True
 
 
 def test_a_rate_limit_without_a_delay_backs_off() -> None:
@@ -155,7 +157,7 @@ def test_a_lasting_failure_is_logged_once(caplog: pytest.LogCaptureFixture) -> N
 
 def test_without_sc_the_stream_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("BACKEND_SCALABLE_CLI", raising=False)
-    monkeypatch.setattr(portfolio.shutil, "which", lambda name: None)
+    monkeypatch.setattr("jobs.portfolio.shutil.which", lambda name: None)
     assert portfolio.build_measurement(portfolio.ask()) == {"available": False, "reason": "not_installed"}
 
 
@@ -168,7 +170,7 @@ def test_the_configured_sc_is_run_and_its_answer_parsed(monkeypatch: pytest.Monk
         return subprocess.CompletedProcess(argv, 20, json.dumps(NO_SESSION) + "\n", "")
 
     monkeypatch.setenv("BACKEND_SCALABLE_CLI", "/opt/scalable/sc")
-    monkeypatch.setattr(portfolio.subprocess_safe, "run", run)
+    monkeypatch.setattr("jobs.portfolio.subprocess_safe.run", run)
     assert portfolio.ask() == NO_SESSION
     assert calls == [["/opt/scalable/sc", "broker", "overview", "--include-year-to-date", "--json"]]
 
@@ -178,7 +180,7 @@ def test_a_hung_sc_is_an_outage_not_a_crash(monkeypatch: pytest.MonkeyPatch) -> 
         raise subprocess.TimeoutExpired(argv, timeout)
 
     monkeypatch.setenv("BACKEND_SCALABLE_CLI", "/opt/scalable/sc")
-    monkeypatch.setattr(portfolio.subprocess_safe, "run", run)
+    monkeypatch.setattr("jobs.portfolio.subprocess_safe.run", run)
     assert portfolio.Sampler(ask=portfolio.ask).sample() is None
 
 
@@ -188,7 +190,7 @@ def test_another_program_called_sc_is_a_bad_response(monkeypatch: pytest.MonkeyP
         return subprocess.CompletedProcess(argv, 1, "usage: sc [-acemnoqrvx]\n", "")
 
     monkeypatch.setenv("BACKEND_SCALABLE_CLI", "/usr/bin/sc")
-    monkeypatch.setattr(portfolio.subprocess_safe, "run", run)
+    monkeypatch.setattr("jobs.portfolio.subprocess_safe.run", run)
     assert portfolio.build_measurement(portfolio.ask()) == {"available": False, "reason": "bad_response"}
 
 
