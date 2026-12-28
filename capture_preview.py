@@ -40,6 +40,16 @@ def _at(**delta: float) -> str:
 #: One entry per stream: ``(seconds between entries, age of the newest, measurement)``. Each
 #: measurement has the shape its job publishes, as docs/notes.md lists it, with invented values.
 STAGED: dict[str, tuple[int, float, dict[str, Any]]] = {
+    "activity": (
+        1,
+        0.4,
+        {
+            "available": True,
+            "idle": 12,
+            "screensaver": {"timeout": 300, "cycle": 600},
+            "dpms": {"enabled": True, "standby": 600, "suspend": 600, "off": 600},
+        },
+    ),
     "audio": (1, 0.4, {"muted": False, "volume": 45, "active_sink": "Built-in Audio Analog Stereo"}),
     "backlight": (1, 0.4, {"devices": {"intel_backlight": {"brightness": 7200, "max_brightness": 19200}}}),
     "bluetooth": (1, 0.4, {"00:11:22:33:44:55": {"name": "Headphones", "capacity": 80}}),

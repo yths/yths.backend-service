@@ -22,6 +22,7 @@ import redis
 import schedule
 
 from jobs import (
+    activity,
     audio,
     backlight,
     bluetooth,
@@ -115,6 +116,8 @@ def schedule_jobs(r: redis.Redis, credentials: dict[str, str]) -> None:
     else:
         every(schedule.every().second, bluetooth.run, r=r, manager=manager)
 
+    every(schedule.every().minute, activity.refresh_session)
+    every(schedule.every().second, activity.run, r=r)
     every(schedule.every().second, power_supply.run, r=r)
     every(schedule.every().minute, power_supply.refresh_tlp)
     every(schedule.every().second, backlight.run, r=r)

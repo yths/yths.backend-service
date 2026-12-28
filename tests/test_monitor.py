@@ -66,7 +66,7 @@ def test_a_job_that_raises_is_not_a_success(registry: health.Registry, caplog: p
 def test_a_job_is_named_after_its_stream() -> None:
     assert monitor.job_name(vpn.run) == "vpn"
     assert monitor.job_name(power_supply.run) == "power_supply"
-    # The one module with a second job: it must not report as the first.
+    # A module with a second job: it must not report as the first.
     assert monitor.job_name(power_supply.refresh_tlp) == "power_supply.refresh_tlp"
 
 
