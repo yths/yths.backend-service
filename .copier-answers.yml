@@ -1,5 +1,5 @@
 # Written by Copier. Do not edit by hand; run `copier update` instead.
-_commit: v0.7.1
+_commit: v0.7.2
 _src_path: git@github.com:yths/yths.development-environment.git
 agents:
 - claude

@@ -72,7 +72,10 @@ services:
   proxy:
     build:
       context: ./proxy
-    restart: unless-stopped
+    # Docker must not start it at boot: before the host has its DNS server, it
+    # would run without name resolution until the next restart. Opening the
+    # project starts it. on-failure would start it at boot too.
+    restart: "no"
     networks:
       internal: {}
       egress: {}
@@ -108,7 +111,8 @@ services:
     build:
       context: .
       dockerfile: fetch/Dockerfile
-    restart: unless-stopped
+    # Not at boot, for the reason given at the proxy.
+    restart: "no"
     # Passes the stop signal on to the service, which as process 1 would
     # ignore it, so the container stops at once instead of after a timeout.
     init: true
